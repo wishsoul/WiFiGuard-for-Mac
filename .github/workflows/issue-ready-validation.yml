@@ -1,0 +1,135 @@
+name: Issue ready validation
+
+"on":
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  validate-ready-issue:
+    if: github.event.label.name == 'codex:ready'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out governance code
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Validate Definition of Ready
+        id: validation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          set +e
+          python3 scripts/governance/validate_issue.py \
+            --repository "${GITHUB_REPOSITORY}" \
+            --issue "${ISSUE_NUMBER}" \
+            --format json > "${RUNNER_TEMP}/issue-validation.json"
+          status=$?
+          set -e
+          echo "status=${status}" >> "${GITHUB_OUTPUT}"
+
+      - name: Queue a valid issue
+        if: steps.validation.outputs.status == '0'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const labels = {
+              ready: 'codex:ready',
+              queued: 'codex:queued',
+              blocked: 'codex:blocked',
+            };
+            await github.rest.issues.addLabels({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              labels: [labels.queued],
+            });
+            for (const name of [labels.ready, labels.blocked]) {
+              try {
+                await github.rest.issues.removeLabel({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: context.issue.number,
+                  name,
+                });
+              } catch (error) {
+                if (error.status !== 404) throw error;
+              }
+            }
+
+      - name: Block an invalid issue and report error codes
+        if: steps.validation.outputs.status != '0'
+        uses: actions/github-script@v7
+        env:
+          VALIDATION_PATH: ${{ runner.temp }}/issue-validation.json
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- wifiguard-issue-ready-validation -->';
+            let payload = {errors: [{code: 'invalid_validator_output'}]};
+            try {
+              payload = JSON.parse(fs.readFileSync(process.env.VALIDATION_PATH, 'utf8'));
+            } catch (error) {
+              core.warning(`Could not decode validator output: ${error.message}`);
+            }
+            const errorCodes = Array.isArray(payload.errors)
+              ? [...new Set(payload.errors.map((error) => error.code).filter(Boolean))].sort()
+              : ['invalid_validator_output'];
+            const body = [
+              marker,
+              'Definition of Ready validation failed.',
+              '',
+              `Error codes: ${errorCodes.length ? errorCodes.join(', ') : 'unknown_validation_error'}`,
+              '',
+              'Correct the Issue fields, then apply `codex:ready` again.',
+            ].join('\n');
+            try {
+              await github.rest.issues.removeLabel({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                name: 'codex:ready',
+              });
+            } catch (error) {
+              if (error.status !== 404) throw error;
+            }
+            await github.rest.issues.addLabels({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              labels: ['codex:blocked'],
+            });
+            const comments = await github.paginate(
+              github.rest.issues.listComments,
+              {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                per_page: 100,
+              },
+            );
+            const existing = comments.find((comment) => comment.body?.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }
+
+      - name: Keep the check red when validation fails
+        if: steps.validation.outputs.status != '0'
+        run: exit 1

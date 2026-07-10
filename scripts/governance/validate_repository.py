@@ -76,6 +76,54 @@ RUBY_PARSE_TEMPLATE_YAML_AS_JSON = (
     "STDOUT.write(JSON.generate(data))"
 )
 
+WORKFLOW_CONTRACTS = {
+    "issue-intake.yml": {
+        "on": {"issues": {"types": ["opened"]}},
+        "permissions": {"contents": "read", "issues": "write"},
+        "uses": {"actions/github-script@v7"},
+        "required_strings": {"<!-- wifiguard-issue-intake -->"},
+    },
+    "issue-ready-validation.yml": {
+        "on": {"issues": {"types": ["labeled"]}},
+        "permissions": {"contents": "read", "issues": "write"},
+        "uses": {"actions/checkout@v5", "actions/github-script@v7"},
+        "required_strings": {
+            "<!-- wifiguard-issue-ready-validation -->",
+            "validate_issue.py",
+            "codex:ready",
+            "codex:queued",
+            "codex:blocked",
+        },
+    },
+    "pr-governance.yml": {
+        "on": {
+            "pull_request": {
+                "types": ["opened", "edited", "synchronize", "ready_for_review"]
+            }
+        },
+        "permissions": {
+            "contents": "read",
+            "issues": "read",
+            "pull-requests": "write",
+        },
+        "uses": {"actions/checkout@v5", "actions/github-script@v7"},
+        "required_strings": {
+            "<!-- wifiguard-pr-governance -->",
+            "validate_pr.py",
+            "validate_traceability.py",
+        },
+    },
+}
+
+FORBIDDEN_WORKFLOW_STRINGS = (
+    "pull_request_target",
+    "self-hosted",
+    "secrets.",
+    "gh pr merge",
+    "gh pr review --approve",
+    "gh release create",
+)
+
 PRD_REQUIREMENT_HEADING_RE = re.compile(
     r"(?m)^###\s+"
     r"((?:FR|NFR)-(?:[A-Z][A-Z0-9]*-)*\d{3})"
@@ -515,6 +563,127 @@ def _parse_template_yaml(
         return False, None
 
 
+def _workflow_strings(value: object) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        strings: list[str] = []
+        for key, item in value.items():
+            strings.extend(_workflow_strings(key))
+            strings.extend(_workflow_strings(item))
+        return strings
+    if isinstance(value, list):
+        strings = []
+        for item in value:
+            strings.extend(_workflow_strings(item))
+        return strings
+    return []
+
+
+def _workflow_uses(document: dict[str, object]) -> set[str]:
+    uses: set[str] = set()
+    jobs = document.get("jobs")
+    if not isinstance(jobs, dict):
+        return uses
+    for job in jobs.values():
+        if not isinstance(job, dict):
+            continue
+        steps = job.get("steps")
+        if not isinstance(steps, list):
+            continue
+        for step in steps:
+            if isinstance(step, dict) and isinstance(step.get("uses"), str):
+                uses.add(step["uses"])
+    return uses
+
+
+def _contains_contents_write(value: object) -> bool:
+    if isinstance(value, dict):
+        if value.get("contents") == "write":
+            return True
+        return any(_contains_contents_write(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_contains_contents_write(item) for item in value)
+    return False
+
+
+def validate_workflow_contracts(root: Path) -> ValidationResult:
+    result = ValidationResult()
+    ruby = shutil.which("ruby")
+    if ruby is None:
+        result.error(
+            "yaml_parser_missing",
+            "ruby",
+            "Ruby Psych is required for workflow parsing",
+        )
+        return result
+
+    for filename, contract in WORKFLOW_CONTRACTS.items():
+        relative = f".github/workflows/{filename}"
+        path = root / relative
+        if not path.is_file():
+            result.error("missing_workflow", relative, "Required workflow is missing")
+            continue
+        parsed, document = _parse_template_yaml(path, relative, ruby, result)
+        if not parsed:
+            continue
+        if not isinstance(document, dict):
+            result.error("invalid_workflow", relative, "Workflow must be an object")
+            continue
+
+        if document.get("on") != contract["on"]:
+            result.error("invalid_workflow", relative, "Workflow trigger is not exact")
+        if document.get("permissions") != contract["permissions"]:
+            result.error("invalid_workflow", relative, "Workflow permissions are not exact")
+
+        jobs = document.get("jobs")
+        if not isinstance(jobs, dict) or not jobs:
+            result.error("invalid_workflow", relative, "Workflow jobs must be an object")
+        else:
+            for job_name, job in jobs.items():
+                if not isinstance(job, dict):
+                    result.error(
+                        "invalid_workflow", relative, f"Job {job_name} must be an object"
+                    )
+                    continue
+                if job.get("runs-on") != "ubuntu-latest":
+                    result.error(
+                        "invalid_workflow",
+                        relative,
+                        f"Job {job_name} must run on ubuntu-latest",
+                    )
+                if "permissions" in job:
+                    result.error(
+                        "invalid_workflow",
+                        relative,
+                        f"Job {job_name} must not override permissions",
+                    )
+
+        if _workflow_uses(document) != contract["uses"]:
+            result.error("invalid_workflow", relative, "Workflow actions are not exact")
+        if _contains_contents_write(document):
+            result.error("invalid_workflow", relative, "contents: write is forbidden")
+
+        strings = _workflow_strings(document)
+        lowered = "\n".join(strings).casefold()
+        for forbidden in FORBIDDEN_WORKFLOW_STRINGS:
+            if forbidden.casefold() in lowered:
+                result.error(
+                    "invalid_workflow",
+                    relative,
+                    f"Forbidden workflow capability: {forbidden}",
+                )
+        for required in contract["required_strings"]:
+            if not any(required in value for value in strings):
+                result.error(
+                    "invalid_workflow",
+                    relative,
+                    f"Missing decoded workflow contract: {required}",
+                )
+
+    return result
+
+
 def _invalid_field(
     result: ValidationResult, relative: str, field_id: str, detail: str
 ) -> None:
@@ -804,6 +973,10 @@ def validate_repository(root: Path) -> ValidationResult:
     template_result = validate_template_contracts(root)
     result.errors.extend(template_result.errors)
     result.warnings.extend(template_result.warnings)
+
+    workflow_result = validate_workflow_contracts(root)
+    result.errors.extend(workflow_result.errors)
+    result.warnings.extend(workflow_result.warnings)
 
     for relative in REQUIRED_PATHS:
         if not (root / relative).is_file():
