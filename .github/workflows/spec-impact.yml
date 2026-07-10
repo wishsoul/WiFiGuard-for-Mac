@@ -26,12 +26,27 @@ jobs:
           persist-credentials: false
           ref: ${{ github.event.pull_request.base.sha }}
 
+      - name: Determine trusted governance mode
+        id: governance-mode
+        shell: bash
+        run: |
+          if [[ -f scripts/governance/detect_spec_impact.py ]]; then
+            echo "mode=active" >> "${GITHUB_OUTPUT}"
+          elif [[ ! -f .github/workflows/spec-impact.yml ]]; then
+            echo "mode=bootstrap" >> "${GITHUB_OUTPUT}"
+          else
+            echo "Trusted specification-impact workflow exists but its validator is missing." >&2
+            exit 1
+          fi
+
       - name: Fetch the pull request merge ref
+        if: steps.governance-mode.outputs.mode == 'active'
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: git fetch --no-tags origin "refs/pull/${PR_NUMBER}/merge"
 
       - name: Detect Requirement impact
+        if: steps.governance-mode.outputs.mode == 'active'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -42,6 +57,7 @@ jobs:
             --format json > "${RUNNER_TEMP}/spec-impact.json"
 
       - name: Report impact and revalidate references
+        if: steps.governance-mode.outputs.mode == 'active'
         uses: actions/github-script@v7
         env:
           IMPACT_PATH: ${{ runner.temp }}/spec-impact.json
@@ -134,3 +150,12 @@ jobs:
                 }
               }
             }
+
+      - name: Report bootstrap limitation
+        if: steps.governance-mode.outputs.mode == 'bootstrap'
+        run: |
+          {
+            echo '## Specification impact'
+            echo
+            echo 'Bootstrap: the trusted base predates this workflow, so specification impact detection is unavailable for this event.'
+          } >> "${GITHUB_STEP_SUMMARY}"

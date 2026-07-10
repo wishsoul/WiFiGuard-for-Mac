@@ -29,16 +29,28 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set +e
-          python3 scripts/governance/validate_pr.py \
-            --repository "${GITHUB_REPOSITORY}" \
-            --pr "${PR_NUMBER}" \
-            --format json > "${RUNNER_TEMP}/pr-validation.json"
-          pr_status=$?
-          python3 scripts/governance/validate_traceability.py \
-            --base "${BASE_SHA}" \
-            --head "${HEAD_SHA}" \
-            --format json > "${RUNNER_TEMP}/traceability-validation.json"
-          traceability_status=$?
+          if [[ -f scripts/governance/validate_pr.py && -f scripts/governance/validate_traceability.py ]]; then
+            python3 scripts/governance/validate_pr.py \
+              --repository "${GITHUB_REPOSITORY}" \
+              --pr "${PR_NUMBER}" \
+              --format json > "${RUNNER_TEMP}/pr-validation.json"
+            pr_status=$?
+            python3 scripts/governance/validate_traceability.py \
+              --base "${BASE_SHA}" \
+              --head "${HEAD_SHA}" \
+              --format json > "${RUNNER_TEMP}/traceability-validation.json"
+            traceability_status=$?
+          elif [[ ! -f .github/workflows/pr-governance.yml ]]; then
+            printf '%s\n' '{"ok":true,"errors":[],"warnings":[{"code":"bootstrap_base_missing_governance"}]}' > "${RUNNER_TEMP}/pr-validation.json"
+            printf '%s\n' '{"ok":true,"errors":[],"warnings":[{"code":"bootstrap_base_missing_governance"}]}' > "${RUNNER_TEMP}/traceability-validation.json"
+            pr_status=0
+            traceability_status=0
+          else
+            printf '%s\n' '{"ok":false,"errors":[{"code":"trusted_governance_script_missing"}]}' > "${RUNNER_TEMP}/pr-validation.json"
+            printf '%s\n' '{"ok":false,"errors":[{"code":"trusted_governance_script_missing"}]}' > "${RUNNER_TEMP}/traceability-validation.json"
+            pr_status=1
+            traceability_status=1
+          fi
           set -e
           echo "pr_status=${pr_status}" >> "${GITHUB_OUTPUT}"
           echo "traceability_status=${traceability_status}" >> "${GITHUB_OUTPUT}"
@@ -61,9 +73,16 @@ jobs:
                 const codes = Array.isArray(payload.errors)
                   ? payload.errors.map((error) => error.code).filter(Boolean)
                   : [];
-                return {ok: status === '0' && payload.ok === true, codes: [...new Set(codes)].sort()};
+                const warnings = Array.isArray(payload.warnings)
+                  ? payload.warnings.map((warning) => warning.code).filter(Boolean)
+                  : [];
+                return {
+                  ok: status === '0' && payload.ok === true,
+                  codes: [...new Set(codes)].sort(),
+                  warnings: [...new Set(warnings)].sort(),
+                };
               } catch (error) {
-                return {ok: false, codes: ['invalid_validator_output']};
+                return {ok: false, codes: ['invalid_validator_output'], warnings: []};
               }
             }
             const pr = result(process.env.PR_VALIDATION_PATH, process.env.PR_STATUS);
@@ -71,8 +90,15 @@ jobs:
               process.env.TRACEABILITY_VALIDATION_PATH,
               process.env.TRACEABILITY_STATUS,
             );
-            const line = (name, value) =>
-              `- ${name}: ${value.ok ? 'pass' : `fail (${value.codes.join(', ') || 'unknown_validation_error'})`}`;
+            const line = (name, value) => {
+              const result = value.ok
+                ? 'pass'
+                : `fail (${value.codes.join(', ') || 'unknown_validation_error'})`;
+              const warning = value.warnings.length
+                ? ` (warning: ${value.warnings.join(', ')})`
+                : '';
+              return `- ${name}: ${result}${warning}`;
+            };
             const body = [
               marker,
               'Governance validation summary',

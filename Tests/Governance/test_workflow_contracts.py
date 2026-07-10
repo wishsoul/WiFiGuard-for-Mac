@@ -198,6 +198,19 @@ def _workflow_uses(document: dict[str, object]) -> set[str]:
     return uses
 
 
+def _workflow_steps(document: dict[str, object], job_name: str) -> list[dict[str, object]]:
+    jobs = document.get("jobs")
+    if not isinstance(jobs, dict):
+        return []
+    job = jobs.get(job_name)
+    if not isinstance(job, dict):
+        return []
+    steps = job.get("steps")
+    if not isinstance(steps, list):
+        return []
+    return [step for step in steps if isinstance(step, dict)]
+
+
 class WorkflowContractTests(unittest.TestCase):
     def _mutated_repository(self, directory: str) -> Path:
         root = Path(directory)
@@ -261,6 +274,72 @@ class WorkflowContractTests(unittest.TestCase):
         for filename, contract in TASK_11_CONTRACTS.items():
             with self.subTest(workflow=filename):
                 self._assert_contract(filename, contract)
+
+    def test_pr_governance_only_bootstraps_when_trusted_workflow_is_absent(self) -> None:
+        document = _load_workflow(WORKFLOW_ROOT / "pr-governance.yml")
+        self.assertIsInstance(document, dict)
+        assert isinstance(document, dict)
+        steps = _workflow_steps(document, "validate-pull-request")
+        validation = next(step for step in steps if step.get("id") == "validation")
+        validation_script = validation.get("run")
+        self.assertIsInstance(validation_script, str)
+        assert isinstance(validation_script, str)
+        self.assertIn("scripts/governance/validate_pr.py", validation_script)
+        self.assertIn("scripts/governance/validate_traceability.py", validation_script)
+        self.assertIn(".github/workflows/pr-governance.yml", validation_script)
+        self.assertIn("bootstrap_base_missing_governance", validation_script)
+        self.assertNotIn("github.event.pull_request.body", validation_script)
+
+        summary = next(
+            step for step in steps if step.get("name") == "Post or update governance summary"
+        )
+        with_config = summary.get("with")
+        self.assertIsInstance(with_config, dict)
+        assert isinstance(with_config, dict)
+        summary_script = with_config.get("script")
+        self.assertIsInstance(summary_script, str)
+        assert isinstance(summary_script, str)
+        self.assertIn("payload.warnings", summary_script)
+        self.assertIn("warning", summary_script)
+
+    def test_spec_impact_bootstrap_mode_is_non_mutating_and_trusted(self) -> None:
+        document = _load_workflow(WORKFLOW_ROOT / "spec-impact.yml")
+        self.assertIsInstance(document, dict)
+        assert isinstance(document, dict)
+        steps = _workflow_steps(document, "detect-specification-impact")
+        mode = next(step for step in steps if step.get("id") == "governance-mode")
+        mode_script = mode.get("run")
+        self.assertIsInstance(mode_script, str)
+        assert isinstance(mode_script, str)
+        self.assertIn("scripts/governance/detect_spec_impact.py", mode_script)
+        self.assertIn(".github/workflows/spec-impact.yml", mode_script)
+        self.assertIn("mode=bootstrap", mode_script)
+        self.assertNotIn("github.event.pull_request.body", mode_script)
+
+        active_steps = {
+            "Fetch the pull request merge ref",
+            "Detect Requirement impact",
+            "Report impact and revalidate references",
+        }
+        for step in steps:
+            if step.get("name") in active_steps:
+                self.assertEqual(
+                    step.get("if"),
+                    "steps.governance-mode.outputs.mode == 'active'",
+                )
+
+        bootstrap = next(
+            step for step in steps if step.get("name") == "Report bootstrap limitation"
+        )
+        self.assertEqual(
+            bootstrap.get("if"),
+            "steps.governance-mode.outputs.mode == 'bootstrap'",
+        )
+        self.assertNotIn("uses", bootstrap)
+        bootstrap_script = bootstrap.get("run")
+        self.assertIsInstance(bootstrap_script, str)
+        assert isinstance(bootstrap_script, str)
+        self.assertIn("bootstrap", bootstrap_script.casefold())
 
     def test_repository_validator_decodes_permissions_instead_of_comments(self) -> None:
         relative = ".github/workflows/issue-intake.yml"
