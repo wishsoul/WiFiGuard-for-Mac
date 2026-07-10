@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 import re
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import scripts.governance.validate_repository as repository_validator
 
@@ -66,6 +68,26 @@ REQUIRED_DECISION_IDS = {
     "recommendation",
     "owner_response",
 }
+
+CONFIRMATION_IDS = {"authorization_confirmation", "scope_confirmation"}
+SPECIALIZED_IDS = {
+    "change-request.yml": {"changed_requirements", "impacted_baseline"},
+    "security-review.yml": {
+        "permission_impact",
+        "data_impact",
+        "scan_scope_impact",
+        "dependency_impact",
+        "release_impact",
+    },
+}
+
+EXPECTED_FORM_IDS = {
+    filename: REQUIRED_DEVELOPMENT_IDS
+    | CONFIRMATION_IDS
+    | SPECIALIZED_IDS.get(filename, set())
+    for filename in DEVELOPMENT_FORM_FILES
+}
+EXPECTED_FORM_IDS["decision.yml"] = REQUIRED_DECISION_IDS
 
 REQUIRED_PR_HEADINGS = {
     "Linked issue",
@@ -141,6 +163,29 @@ def _field_block(text: str, field_id: str) -> str:
 
 
 class TemplateContractTests(unittest.TestCase):
+    def _validate_mutation(self, relative: str, mutate: Callable[[str], str]):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shutil.copytree(ROOT / ".github", root / ".github")
+            shutil.copy2(ROOT / "AGENTS.md", root / "AGENTS.md")
+            path = root / relative
+            original = path.read_text(encoding="utf-8")
+            mutated = mutate(original)
+            self.assertNotEqual(mutated, original)
+            path.write_text(mutated, encoding="utf-8")
+            return repository_validator.validate_template_contracts(root)
+
+    def _assert_rejected(
+        self, result: repository_validator.ValidationResult, code: str, field: str
+    ) -> None:
+        self.assertFalse(result.ok, result.to_dict())
+        matches = [
+            error
+            for error in result.errors
+            if error.code == code and error.field == field
+        ]
+        self.assertTrue(matches, result.to_dict())
+
     def test_all_six_issue_forms_exist(self) -> None:
         directory = ROOT / ".github/ISSUE_TEMPLATE"
         actual = {path.name for path in directory.glob("*.yml")} - {"config.yml"}
@@ -161,7 +206,7 @@ class TemplateContractTests(unittest.TestCase):
                 path = ROOT / ".github/ISSUE_TEMPLATE" / filename
                 self.assertTrue(path.is_file(), str(path))
                 text = path.read_text(encoding="utf-8")
-                self.assertTrue(REQUIRED_DEVELOPMENT_IDS <= _field_ids(text))
+                self.assertEqual(_field_ids(text), EXPECTED_FORM_IDS[filename])
                 for field_id, label in DEVELOPMENT_LABELS.items():
                     self.assertIn(f"label: {label}", _field_block(text, field_id))
                 for option in ("Low", "Medium", "High", "Critical"):
@@ -267,6 +312,139 @@ class TemplateContractTests(unittest.TestCase):
         self.assertEqual(len(missing), 1, result.to_dict())
         self.assertEqual(missing[0].field, ".github/PULL_REQUEST_TEMPLATE.md")
         self.assertEqual(missing[0].message, "Required marker is missing: ## Limitations")
+
+    def test_malformed_yaml_cannot_pass_using_visible_markers(self) -> None:
+        relative = ".github/ISSUE_TEMPLATE/feature.yml"
+        result = self._validate_mutation(
+            relative, lambda text: text + "\nunterminated: [\n"
+        )
+        self._assert_rejected(result, "invalid_yaml", relative)
+
+    def test_issue_form_must_contain_exactly_one_yaml_document(self) -> None:
+        relative = ".github/ISSUE_TEMPLATE/feature.yml"
+        result = self._validate_mutation(
+            relative, lambda text: text + "\n---\nname: smuggled\n"
+        )
+        self._assert_rejected(result, "invalid_yaml", relative)
+
+    def test_config_false_comment_cannot_override_true_value(self) -> None:
+        relative = ".github/ISSUE_TEMPLATE/config.yml"
+        result = self._validate_mutation(
+            relative,
+            lambda text: text.replace(
+                "blank_issues_enabled: false",
+                "blank_issues_enabled: true\n# blank_issues_enabled: false",
+                1,
+            ),
+        )
+        self._assert_rejected(result, "invalid_config", relative)
+
+    def test_comment_cannot_smuggle_expected_field_label(self) -> None:
+        relative = ".github/ISSUE_TEMPLATE/feature.yml"
+        result = self._validate_mutation(
+            relative,
+            lambda text: text.replace(
+                "    attributes: {label: Objective, description: State the user-visible outcome.}",
+                "    attributes:\n"
+                "      label: Wrong objective\n"
+                "      description: State the user-visible outcome.\n"
+                "      # label: Objective",
+                1,
+            ),
+        )
+        self._assert_rejected(result, "invalid_field", relative)
+
+    def test_risk_option_prefix_is_not_an_exact_option(self) -> None:
+        relative = ".github/ISSUE_TEMPLATE/feature.yml"
+        result = self._validate_mutation(
+            relative,
+            lambda text: text.replace("        - Low\n", "        - Lowish\n", 1),
+        )
+        self._assert_rejected(result, "invalid_field", relative)
+
+    def test_unknown_field_id_is_rejected(self) -> None:
+        relative = ".github/ISSUE_TEMPLATE/feature.yml"
+        result = self._validate_mutation(
+            relative,
+            lambda text: text
+            + "\n"
+            + "  - type: input\n"
+            + "    id: unexpected\n"
+            + "    attributes: {label: Unexpected}\n"
+            + "    validations:\n"
+            + "      required: true\n",
+        )
+        self._assert_rejected(result, "unknown_field_id", relative)
+
+    def test_duplicate_field_id_is_rejected(self) -> None:
+        relative = ".github/ISSUE_TEMPLATE/feature.yml"
+        result = self._validate_mutation(
+            relative,
+            lambda text: text
+            + "\n"
+            + "  - type: textarea\n"
+            + "    id: objective\n"
+            + "    attributes: {label: Objective}\n"
+            + "    validations:\n"
+            + "      required: true\n",
+        )
+        self._assert_rejected(result, "duplicate_field_id", relative)
+
+    def test_required_true_comment_cannot_override_false_value(self) -> None:
+        relative = ".github/ISSUE_TEMPLATE/feature.yml"
+        result = self._validate_mutation(
+            relative,
+            lambda text: text.replace(
+                "      required: true\n",
+                "      required: false\n      # required: true\n",
+                1,
+            ),
+        )
+        self._assert_rejected(result, "invalid_field", relative)
+
+    def test_fields_outside_body_do_not_satisfy_form_contract(self) -> None:
+        relative = ".github/ISSUE_TEMPLATE/feature.yml"
+        result = self._validate_mutation(
+            relative,
+            lambda text: text.replace(
+                "body:\n", "body: {}\nsmuggled_body:\n", 1
+            ),
+        )
+        self._assert_rejected(result, "invalid_template", relative)
+
+    def test_decision_comment_cannot_smuggle_owner_response_semantics(self) -> None:
+        relative = ".github/ISSUE_TEMPLATE/decision.yml"
+        valid_help = (
+            '      description: "Respond in a comment with DECISION: A, DECISION: B, '
+            'or DECISION: C; only wishsoul can approve."'
+        )
+        result = self._validate_mutation(
+            relative,
+            lambda text: text.replace(
+                valid_help,
+                "      description: Only another user can approve.\n"
+                "      # Respond in a comment with DECISION: A, DECISION: B, or "
+                "DECISION: C; only wishsoul can approve.",
+                1,
+            ),
+        )
+        self._assert_rejected(result, "invalid_field", relative)
+
+    def test_missing_yaml_parser_is_a_stable_validation_error(self) -> None:
+        with patch(
+            "scripts.governance.validate_repository.shutil.which", return_value=None
+        ):
+            result = repository_validator.validate_template_contracts(ROOT)
+
+        self._assert_rejected(result, "yaml_parser_missing", "ruby")
+        parser_errors = [
+            error for error in result.errors if error.code == "yaml_parser_missing"
+        ]
+        self.assertEqual(len(parser_errors), 1, result.to_dict())
+        self.assertEqual(
+            parser_errors[0].message,
+            "Ruby Psych is required for Issue Form parsing",
+        )
 
 
 if __name__ == "__main__":

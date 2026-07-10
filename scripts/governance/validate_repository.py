@@ -66,6 +66,16 @@ RUBY_PARSE_YAML_AS_JSON = (
     "STDOUT.write(JSON.generate(data))"
 )
 
+RUBY_PARSE_TEMPLATE_YAML_AS_JSON = (
+    "path = ARGV.fetch(0); "
+    "yaml = File.read(path); "
+    "document_count = YAML.parse_stream(yaml).children.length; "
+    "if document_count != 1; exit 2; end; "
+    "data = YAML.safe_load(yaml, permitted_classes: [], "
+    "permitted_symbols: [], aliases: false, filename: path); "
+    "STDOUT.write(JSON.generate(data))"
+)
+
 PRD_REQUIREMENT_HEADING_RE = re.compile(
     r"(?m)^###\s+"
     r"((?:FR|NFR)-(?:[A-Z][A-Z0-9]*-)*\d{3})"
@@ -83,37 +93,113 @@ TEMPLATE_FORM_FILES = frozenset(
     )
 )
 
-DEVELOPMENT_FORM_FILES = TEMPLATE_FORM_FILES - {"decision.yml"}
+RISK_OPTIONS = ("Low", "Medium", "High", "Critical")
+HUMAN_GATE_OPTIONS = (
+    "None",
+    "Product",
+    "UX",
+    "Security",
+    "Architecture",
+    "Release",
+)
 
-REQUIRED_DEVELOPMENT_FIELDS = {
-    "objective": "Objective",
-    "baseline": "Product baseline",
-    "requirements": "Requirements",
-    "context": "Context",
-    "in_scope": "In scope",
-    "out_of_scope": "Out of scope",
-    "acceptance": "Acceptance criteria",
-    "tests": "Test requirements",
-    "allowed_paths": "Allowed paths",
-    "forbidden_paths": "Forbidden paths",
-    "dependencies": "Dependencies",
-    "risk": "Risk",
-    "human_gate": "Human gate",
-    "completion_evidence": "Completion evidence",
+COMMON_FORM_FIELD_SPECS = {
+    "objective": ("textarea", "Objective", True, None),
+    "baseline": ("input", "Product baseline", True, None),
+    "requirements": ("input", "Requirements", True, None),
+    "context": ("textarea", "Context", True, None),
+    "in_scope": ("textarea", "In scope", True, None),
+    "out_of_scope": ("textarea", "Out of scope", True, None),
+    "acceptance": ("textarea", "Acceptance criteria", True, None),
+    "tests": ("textarea", "Test requirements", True, None),
+    "allowed_paths": ("textarea", "Allowed paths", True, None),
+    "forbidden_paths": ("textarea", "Forbidden paths", True, None),
+    "dependencies": ("textarea", "Dependencies", True, None),
+    "risk": ("dropdown", "Risk", True, RISK_OPTIONS),
+    "human_gate": ("dropdown", "Human gate", True, HUMAN_GATE_OPTIONS),
+    "completion_evidence": ("textarea", "Completion evidence", True, None),
+    "authorization_confirmation": (
+        "checkboxes",
+        "Authorization confirmation",
+        False,
+        None,
+    ),
+    "scope_confirmation": ("checkboxes", "Scope confirmation", False, None),
 }
 
-REQUIRED_DECISION_FIELDS = frozenset(
-    (
-        "decision_question",
-        "why_now",
-        "blocked_work",
-        "option_a",
-        "option_b",
-        "option_c",
-        "recommendation",
-        "owner_response",
-    )
+CHANGE_REQUEST_FIELD_SPECS = {
+    "changed_requirements": ("input", "Changed Requirement IDs", True, None),
+    "impacted_baseline": ("input", "Impacted Baseline", True, None),
+}
+
+SECURITY_REVIEW_FIELD_SPECS = {
+    "permission_impact": ("textarea", "Permission impact", True, None),
+    "data_impact": ("textarea", "Data impact", True, None),
+    "scan_scope_impact": ("textarea", "Scan scope impact", True, None),
+    "dependency_impact": ("textarea", "Dependency impact", True, None),
+    "release_impact": ("textarea", "Release impact", True, None),
+}
+
+DECISION_FIELD_SPECS = {
+    "decision_question": ("textarea", "Decision question", True, None),
+    "why_now": ("textarea", "Why now", True, None),
+    "blocked_work": ("textarea", "Blocked work", True, None),
+    "option_a": ("textarea", "Option A", True, None),
+    "option_b": ("textarea", "Option B", True, None),
+    "option_c": ("textarea", "Option C", True, None),
+    "recommendation": ("textarea", "Recommendation", True, None),
+    "owner_response": ("textarea", "Owner response", False, None),
+}
+
+FORM_FIELD_SPECS = {
+    "feature.yml": dict(COMMON_FORM_FIELD_SPECS),
+    "engineering-task.yml": dict(COMMON_FORM_FIELD_SPECS),
+    "bug.yml": dict(COMMON_FORM_FIELD_SPECS),
+    "change-request.yml": COMMON_FORM_FIELD_SPECS | CHANGE_REQUEST_FIELD_SPECS,
+    "security-review.yml": COMMON_FORM_FIELD_SPECS | SECURITY_REVIEW_FIELD_SPECS,
+    "decision.yml": DECISION_FIELD_SPECS,
+}
+
+SCOPE_CONFIRMATION = "I confirm the work must stay inside In scope and Allowed paths."
+CHECKBOX_OPTION_LABELS = {
+    "feature.yml": {
+        "authorization_confirmation": (
+            "I confirm this work and any affected permissions are authorized."
+        ),
+        "scope_confirmation": SCOPE_CONFIRMATION,
+    },
+    "engineering-task.yml": {
+        "authorization_confirmation": (
+            "I confirm this work and any affected permissions are authorized."
+        ),
+        "scope_confirmation": SCOPE_CONFIRMATION,
+    },
+    "bug.yml": {
+        "authorization_confirmation": (
+            "I confirm this work and any affected permissions are authorized."
+        ),
+        "scope_confirmation": SCOPE_CONFIRMATION,
+    },
+    "change-request.yml": {
+        "authorization_confirmation": (
+            "I confirm the requested contract change is authorized for review."
+        ),
+        "scope_confirmation": SCOPE_CONFIRMATION,
+    },
+    "security-review.yml": {
+        "authorization_confirmation": (
+            "I confirm this review does not authorize prohibited scanning or "
+            "permissions by itself."
+        ),
+        "scope_confirmation": SCOPE_CONFIRMATION,
+    },
+}
+
+DECISION_OWNER_RESPONSE_HELP = (
+    "Respond in a comment with DECISION: A, DECISION: B, or DECISION: C; "
+    "only wishsoul can approve."
 )
+DISCUSSIONS_URL = "https://github.com/wishsoul/WiFiGuard-for-Mac/discussions"
 
 REQUIRED_AGENT_HEADINGS = (
     "Source of truth priority",
@@ -177,9 +263,6 @@ REQUIRED_CODEOWNER_LINES = frozenset(
         "/Package.swift @wishsoul",
     )
 )
-
-FORM_FIELD_BLOCK_RE = re.compile(r"(?ms)^  - type:.*?(?=^  - type:|\Z)")
-FORM_FIELD_ID_RE = re.compile(r"(?m)^\s+id:\s*([a-z0-9_]+)\s*$")
 
 
 def _load_registered_requirements(path: Path) -> dict[str, str]:
@@ -313,13 +396,201 @@ def _require_marker(
         )
 
 
-def _field_blocks(text: str) -> dict[str, str]:
-    blocks: dict[str, str] = {}
-    for block in FORM_FIELD_BLOCK_RE.findall(text):
-        match = FORM_FIELD_ID_RE.search(block)
-        if match is not None:
-            blocks[match.group(1)] = block
-    return blocks
+def _parse_template_yaml(
+    path: Path, relative: str, ruby: str, result: ValidationResult
+) -> tuple[bool, object]:
+    try:
+        completed = subprocess.run(
+            [
+                ruby,
+                "-ryaml",
+                "-rjson",
+                "-e",
+                RUBY_PARSE_TEMPLATE_YAML_AS_JSON,
+                str(path),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        result.error(
+            "yaml_parser_failure", relative, "Ruby Psych could not be executed"
+        )
+        return False, None
+
+    if completed.returncode != 0:
+        message = (
+            "YAML must contain exactly one document"
+            if completed.returncode == 2
+            else "YAML could not be safely parsed"
+        )
+        result.error("invalid_yaml", relative, message)
+        return False, None
+
+    try:
+        return True, json.loads(completed.stdout)
+    except json.JSONDecodeError:
+        result.error(
+            "yaml_parser_failure", relative, "Ruby Psych returned invalid JSON"
+        )
+        return False, None
+
+
+def _invalid_field(
+    result: ValidationResult, relative: str, field_id: str, detail: str
+) -> None:
+    result.error("invalid_field", relative, f"{field_id}: {detail}")
+
+
+def _validate_issue_config(
+    relative: str, config: object, result: ValidationResult
+) -> None:
+    if not isinstance(config, dict):
+        result.error("invalid_config", relative, "Issue config must be an object")
+        return
+
+    if config.get("blank_issues_enabled") is not False:
+        result.error(
+            "invalid_config",
+            relative,
+            "blank_issues_enabled must be the boolean false",
+        )
+
+    links = config.get("contact_links")
+    if not isinstance(links, list) or not any(
+        isinstance(link, dict) and link.get("url") == DISCUSSIONS_URL
+        for link in links
+    ):
+        result.error(
+            "invalid_config",
+            relative,
+            f"contact_links must include {DISCUSSIONS_URL}",
+        )
+
+
+def _validate_form_field(
+    filename: str,
+    relative: str,
+    field_id: str,
+    field: dict[str, object],
+    spec: tuple[str, str, bool, tuple[str, ...] | None],
+    result: ValidationResult,
+) -> None:
+    expected_type, expected_label, required, expected_options = spec
+    if field.get("type") != expected_type:
+        _invalid_field(result, relative, field_id, f"type must be {expected_type}")
+
+    attributes = field.get("attributes")
+    if not isinstance(attributes, dict):
+        _invalid_field(result, relative, field_id, "attributes must be an object")
+        return
+    if attributes.get("label") != expected_label:
+        _invalid_field(
+            result, relative, field_id, f"label must be {expected_label}"
+        )
+
+    if expected_type == "checkboxes":
+        expected_label_text = CHECKBOX_OPTION_LABELS[filename][field_id]
+        expected_checkbox_options = [
+            {"label": expected_label_text, "required": True}
+        ]
+        if attributes.get("options") != expected_checkbox_options:
+            _invalid_field(
+                result,
+                relative,
+                field_id,
+                "checkbox option and required flag must match the contract",
+            )
+        if field.get("validations") not in (None, {}):
+            _invalid_field(
+                result, relative, field_id, "field-level validations are not allowed"
+            )
+        return
+
+    validations = field.get("validations")
+    if required:
+        if (
+            not isinstance(validations, dict)
+            or validations.get("required") is not True
+        ):
+            _invalid_field(result, relative, field_id, "required must be true")
+    elif validations not in (None, {}):
+        _invalid_field(result, relative, field_id, "field must remain optional")
+
+    if expected_options is not None and attributes.get("options") != list(
+        expected_options
+    ):
+        _invalid_field(
+            result,
+            relative,
+            field_id,
+            "options must exactly match " + "/".join(expected_options),
+        )
+
+    if field_id == "owner_response" and attributes.get(
+        "description"
+    ) != DECISION_OWNER_RESPONSE_HELP:
+        _invalid_field(
+            result,
+            relative,
+            field_id,
+            "description must preserve the wishsoul Decision response protocol",
+        )
+
+
+def _validate_issue_form(
+    filename: str, relative: str, document: object, result: ValidationResult
+) -> None:
+    if not isinstance(document, dict):
+        result.error("invalid_template", relative, "Issue Form must be an object")
+        return
+
+    body = document.get("body")
+    if not isinstance(body, list):
+        result.error("invalid_template", relative, "Issue Form body must be a list")
+        return
+
+    specs = FORM_FIELD_SPECS[filename]
+    seen: set[str] = set()
+    for index, field in enumerate(body):
+        if not isinstance(field, dict):
+            result.error(
+                "invalid_template",
+                relative,
+                f"Issue Form field at index {index} must be an object",
+            )
+            continue
+
+        field_id = field.get("id")
+        if not isinstance(field_id, str) or not field_id:
+            result.error(
+                "missing_field_id",
+                relative,
+                f"Issue Form field at index {index} must have an id",
+            )
+            continue
+        if field_id in seen:
+            result.error(
+                "duplicate_field_id", relative, f"Duplicate field id: {field_id}"
+            )
+            continue
+        seen.add(field_id)
+
+        spec = specs.get(field_id)
+        if spec is None:
+            result.error(
+                "unknown_field_id", relative, f"Unknown field id: {field_id}"
+            )
+            continue
+        _validate_form_field(
+            filename, relative, field_id, field, spec, result
+        )
+
+    for field_id in sorted(set(specs) - seen):
+        result.error(
+            "missing_field_id", relative, f"Required field id is missing: {field_id}"
+        )
 
 
 def validate_template_contracts(root: Path) -> ValidationResult:
@@ -346,85 +617,40 @@ def validate_template_contracts(root: Path) -> ValidationResult:
     }
 
     config_relative = ".github/ISSUE_TEMPLATE/config.yml"
-    if (config := texts.get(config_relative)) is not None:
-        _require_marker(result, config_relative, config, "blank_issues_enabled: false")
-        _require_marker(
-            result,
-            config_relative,
-            config,
-            "https://github.com/wishsoul/WiFiGuard-for-Mac/discussions",
+    form_relatives = {
+        filename: f".github/ISSUE_TEMPLATE/{filename}"
+        for filename in sorted(TEMPLATE_FORM_FILES)
+    }
+    yaml_relatives = (config_relative, *form_relatives.values())
+    parsed_documents: dict[str, object] = {}
+    if any(relative in texts for relative in yaml_relatives):
+        ruby = shutil.which("ruby")
+        if ruby is None:
+            result.error(
+                "yaml_parser_missing",
+                "ruby",
+                "Ruby Psych is required for Issue Form parsing",
+            )
+        else:
+            for relative in yaml_relatives:
+                if relative not in texts:
+                    continue
+                parsed, document = _parse_template_yaml(
+                    root / relative, relative, ruby, result
+                )
+                if parsed:
+                    parsed_documents[relative] = document
+
+    if config_relative in parsed_documents:
+        _validate_issue_config(
+            config_relative, parsed_documents[config_relative], result
         )
 
-    for filename in sorted(DEVELOPMENT_FORM_FILES):
-        relative = f".github/ISSUE_TEMPLATE/{filename}"
-        if (text := texts.get(relative)) is None:
-            continue
-        blocks = _field_blocks(text)
-        for field_id, label in REQUIRED_DEVELOPMENT_FIELDS.items():
-            block = blocks.get(field_id)
-            if block is None:
-                _require_marker(result, relative, text, f"id: {field_id}")
-                continue
-            _require_marker(result, relative, block, f"label: {label}")
-            _require_marker(result, relative, block, "required: true")
-        for checkbox_id in ("authorization_confirmation", "scope_confirmation"):
-            block = blocks.get(checkbox_id)
-            if block is None:
-                _require_marker(result, relative, text, f"id: {checkbox_id}")
-                continue
-            _require_marker(result, relative, block, "type: checkboxes")
-            _require_marker(result, relative, block, "required: true")
-        for option in ("Low", "Medium", "High", "Critical"):
-            _require_marker(result, relative, blocks.get("risk", ""), f"- {option}")
-        for option in (
-            "None",
-            "Product",
-            "UX",
-            "Security",
-            "Architecture",
-            "Release",
-        ):
-            _require_marker(
-                result, relative, blocks.get("human_gate", ""), f"- {option}"
+    for filename, relative in form_relatives.items():
+        if relative in parsed_documents:
+            _validate_issue_form(
+                filename, relative, parsed_documents[relative], result
             )
-
-    decision_relative = ".github/ISSUE_TEMPLATE/decision.yml"
-    if (decision := texts.get(decision_relative)) is not None:
-        decision_ids = set(_field_blocks(decision))
-        for field_id in sorted(REQUIRED_DECISION_FIELDS - decision_ids):
-            _require_marker(result, decision_relative, decision, f"id: {field_id}")
-        for field_id in sorted(decision_ids - REQUIRED_DECISION_FIELDS):
-            result.error(
-                "unexpected_field_id",
-                decision_relative,
-                f"Unexpected Decision field id: {field_id}",
-            )
-        for marker in (
-            "DECISION: A",
-            "DECISION: B",
-            "DECISION: C",
-            "only wishsoul can approve",
-        ):
-            _require_marker(result, decision_relative, decision, marker)
-
-    specialized_markers = {
-        "change-request.yml": (
-            "label: Changed Requirement IDs",
-            "label: Impacted Baseline",
-        ),
-        "security-review.yml": (
-            "label: Permission impact",
-            "label: Data impact",
-            "label: Scan scope impact",
-            "label: Dependency impact",
-            "label: Release impact",
-        ),
-    }
-    for filename, markers in specialized_markers.items():
-        relative = f".github/ISSUE_TEMPLATE/{filename}"
-        if (text := texts.get(relative)) is not None:
-            for marker in markers:
-                _require_marker(result, relative, text, marker)
 
     if (agents := texts.get("AGENTS.md")) is not None:
         for heading in REQUIRED_AGENT_HEADINGS:
