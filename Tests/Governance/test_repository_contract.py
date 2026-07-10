@@ -250,6 +250,45 @@ class RepositoryContractTests(unittest.TestCase):
             + json.dumps(expected, ensure_ascii=False, sort_keys=True),
         )
 
+    def test_repository_validator_rejects_additional_yaml_document(self) -> None:
+        canonical = (ROOT / "docs/product/requirements.yaml").read_text()
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._copy_contract_root(directory)
+            (root / "docs/product/requirements.yaml").write_text(
+                canonical + "---\nunknown: true\n"
+            )
+
+            result = validate_repository(root)
+
+        self.assertFalse(result.ok)
+        invalid = [
+            error for error in result.errors if error.code == "invalid_registry"
+        ]
+        self.assertEqual(len(invalid), 1, result.to_dict())
+        self.assertEqual(
+            invalid[0].message,
+            "invalid requirements YAML: requirements YAML must contain exactly "
+            "one document; found 2",
+        )
+
+    def test_repository_validator_rejects_empty_yaml_stream(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._copy_contract_root(directory)
+            (root / "docs/product/requirements.yaml").write_text("")
+
+            result = validate_repository(root)
+
+        invalid = [
+            error for error in result.errors if error.code == "invalid_registry"
+        ]
+        self.assertFalse(result.ok)
+        self.assertEqual(len(invalid), 1, result.to_dict())
+        self.assertEqual(
+            invalid[0].message,
+            "invalid requirements YAML: requirements YAML must contain exactly "
+            "one document; found 0",
+        )
+
     def test_json_schemas_are_readable(self) -> None:
         for relative in (
             "docs/product/requirements.schema.json",

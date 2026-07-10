@@ -56,7 +56,12 @@ REQUIREMENT_SOURCE = "docs/product/PRD.md"
 
 RUBY_PARSE_YAML_AS_JSON = (
     "path = ARGV.fetch(0); "
-    "data = YAML.safe_load(File.read(path), permitted_classes: [], "
+    "yaml = File.read(path); "
+    "document_count = YAML.parse_stream(yaml).children.length; "
+    "if document_count != 1; "
+    "STDERR.write(\"requirements YAML must contain exactly one document; "
+    "found #{document_count}\"); exit 2; end; "
+    "data = YAML.safe_load(yaml, permitted_classes: [], "
     "permitted_symbols: [], aliases: false, filename: path); "
     "STDOUT.write(JSON.generate(data))"
 )
