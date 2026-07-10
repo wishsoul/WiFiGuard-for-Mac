@@ -62,6 +62,92 @@ TASK_10_CONTRACTS = {
     },
 }
 
+TASK_11_CONTRACTS = {
+    "spec-impact.yml": {
+        "on": {
+            "pull_request": {
+                "types": ["opened", "reopened", "synchronize"],
+                "paths": [
+                    "docs/product/**",
+                    "docs/ux/**",
+                    "docs/architecture/**",
+                    "docs/adr/**",
+                    "docs/baselines/**",
+                ],
+            }
+        },
+        "permissions": {
+            "contents": "read",
+            "issues": "write",
+            "pull-requests": "write",
+        },
+        "uses": {"actions/checkout@v5", "actions/github-script@v7"},
+        "markers": {
+            "detect_spec_impact.py",
+            "spec:revalidation-required",
+            "requires_full_revalidation",
+            "<!-- wifiguard-spec-impact -->",
+            "head.repo.full_name",
+        },
+    },
+    "decision-gate.yml": {
+        "on": {
+            "issues": {"types": ["labeled"]},
+            "issue_comment": {"types": ["created"]},
+        },
+        "permissions": {
+            "contents": "read",
+            "issues": "write",
+            "pull-requests": "read",
+        },
+        "uses": {
+            "actions/checkout@v5",
+            "actions/github-script@v7",
+            "actions/upload-artifact@v4",
+        },
+        "markers": {
+            "decision:required",
+            "decision:approved",
+            "DECISION:",
+            "vars.PRODUCT_OWNER_LOGIN",
+            "wishsoul",
+            "create_adr.py",
+            "<!-- wifiguard-decision-required -->",
+            "<!-- wifiguard-decision-approved -->",
+        },
+    },
+    "decision-digest.yml": {
+        "on": {
+            "schedule": [{"cron": "0 1 * * *"}],
+            "workflow_dispatch": {},
+        },
+        "permissions": {"contents": "read", "issues": "write"},
+        "uses": {"actions/github-script@v7"},
+        "markers": {
+            "<!-- wifiguard-ai-development-inbox -->",
+            "decision:required",
+            "human:review-required",
+            "human:debug-required",
+            "spec:revalidation-required",
+            "codex:ready",
+            "release:approval-required",
+        },
+    },
+    "ci.yml": {
+        "on": {"pull_request": {}, "push": {"branches": ["main"]}},
+        "permissions": {"contents": "read"},
+        "uses": {"actions/checkout@v5"},
+        "markers": {
+            "python3 -m unittest discover -s Tests/Governance",
+            "validate_repository.py",
+            "python3 -m compileall scripts Tests",
+            "git diff --check",
+            "cancel-in-progress",
+            "governance-tests",
+        },
+    },
+}
+
 
 def _load_workflow(path: Path) -> object:
     ruby = shutil.which("ruby")
@@ -171,6 +257,11 @@ class WorkflowContractTests(unittest.TestCase):
             with self.subTest(workflow=filename):
                 self._assert_contract(filename, contract)
 
+    def test_task_11_workflows_match_decoded_contracts(self) -> None:
+        for filename, contract in TASK_11_CONTRACTS.items():
+            with self.subTest(workflow=filename):
+                self._assert_contract(filename, contract)
+
     def test_repository_validator_decodes_permissions_instead_of_comments(self) -> None:
         relative = ".github/workflows/issue-intake.yml"
         with tempfile.TemporaryDirectory() as directory:
@@ -197,6 +288,22 @@ class WorkflowContractTests(unittest.TestCase):
                     "  issues:\n    types: [opened]\n",
                     "  issue_comment:\n    types: [created]\n"
                     "  # issues: {types: [opened]}\n",
+                    1,
+                ),
+                encoding="utf-8",
+            )
+            result = validate_repository(root)
+        self._assert_invalid_workflow(result, relative)
+
+    def test_repository_validator_decodes_ci_concurrency_instead_of_comments(self) -> None:
+        relative = ".github/workflows/ci.yml"
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._mutated_repository(directory)
+            path = root / relative
+            path.write_text(
+                path.read_text(encoding="utf-8").replace(
+                    "  cancel-in-progress: true\n",
+                    "  cancel-in-progress: false\n  # cancel-in-progress: true\n",
                     1,
                 ),
                 encoding="utf-8",

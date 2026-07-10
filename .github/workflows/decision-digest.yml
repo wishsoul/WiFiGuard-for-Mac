@@ -1,0 +1,72 @@
+name: Decision digest
+
+"on":
+  schedule:
+    - cron: "0 1 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  update-development-inbox:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create or update the single digest Issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const marker = '<!-- wifiguard-ai-development-inbox -->';
+            const labels = [
+              'decision:required',
+              'human:review-required',
+              'human:debug-required',
+              'spec:revalidation-required',
+              'codex:ready',
+              'release:approval-required',
+            ];
+            const counts = [];
+            for (const label of labels) {
+              const response = await github.rest.search.issuesAndPullRequests({
+                q: `repo:${context.repo.owner}/${context.repo.repo} is:issue is:open label:"${label}"`,
+                per_page: 1,
+              });
+              counts.push([label, response.data.total_count]);
+            }
+            const body = [
+              marker,
+              '# WiFiGuard AI Development Inbox',
+              '',
+              ...counts.map(([label, count]) => `- \`${label}\`: ${count}`),
+              '',
+              'This Issue is maintained idempotently by the daily governance digest.',
+            ].join('\n');
+            const allIssues = await github.paginate(
+              github.rest.issues.listForRepo,
+              {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                state: 'all',
+                per_page: 100,
+              },
+            );
+            const digest = allIssues
+              .filter((issue) => !issue.pull_request && issue.body?.includes(marker))
+              .sort((left, right) => left.number - right.number)[0];
+            if (digest) {
+              await github.rest.issues.update({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: digest.number,
+                title: 'WiFiGuard AI Development Inbox',
+                body,
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title: 'WiFiGuard AI Development Inbox',
+                body,
+              });
+            }

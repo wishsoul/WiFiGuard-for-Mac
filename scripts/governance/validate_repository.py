@@ -80,12 +80,14 @@ WORKFLOW_CONTRACTS = {
     "issue-intake.yml": {
         "on": {"issues": {"types": ["opened"]}},
         "permissions": {"contents": "read", "issues": "write"},
+        "job_ids": {"intake"},
         "uses": {"actions/github-script@v7"},
         "required_strings": {"<!-- wifiguard-issue-intake -->"},
     },
     "issue-ready-validation.yml": {
         "on": {"issues": {"types": ["labeled"]}},
         "permissions": {"contents": "read", "issues": "write"},
+        "job_ids": {"validate-ready-issue"},
         "uses": {"actions/checkout@v5", "actions/github-script@v7"},
         "required_strings": {
             "<!-- wifiguard-issue-ready-validation -->",
@@ -106,11 +108,104 @@ WORKFLOW_CONTRACTS = {
             "issues": "read",
             "pull-requests": "write",
         },
+        "job_ids": {"validate-pull-request"},
         "uses": {"actions/checkout@v5", "actions/github-script@v7"},
         "required_strings": {
             "<!-- wifiguard-pr-governance -->",
             "validate_pr.py",
             "validate_traceability.py",
+        },
+    },
+    "spec-impact.yml": {
+        "on": {
+            "pull_request": {
+                "types": ["opened", "reopened", "synchronize"],
+                "paths": [
+                    "docs/product/**",
+                    "docs/ux/**",
+                    "docs/architecture/**",
+                    "docs/adr/**",
+                    "docs/baselines/**",
+                ],
+            }
+        },
+        "permissions": {
+            "contents": "read",
+            "issues": "write",
+            "pull-requests": "write",
+        },
+        "job_ids": {"detect-specification-impact"},
+        "uses": {"actions/checkout@v5", "actions/github-script@v7"},
+        "required_strings": {
+            "detect_spec_impact.py",
+            "spec:revalidation-required",
+            "requires_full_revalidation",
+            "<!-- wifiguard-spec-impact -->",
+            "head.repo.full_name",
+            "External-fork specification impact is report-only.",
+        },
+    },
+    "decision-gate.yml": {
+        "on": {
+            "issues": {"types": ["labeled"]},
+            "issue_comment": {"types": ["created"]},
+        },
+        "permissions": {
+            "contents": "read",
+            "issues": "write",
+            "pull-requests": "read",
+        },
+        "job_ids": {"notify-product-owner", "approve-decision"},
+        "uses": {
+            "actions/checkout@v5",
+            "actions/github-script@v7",
+            "actions/upload-artifact@v4",
+        },
+        "required_strings": {
+            "decision:required",
+            "decision:approved",
+            "DECISION:",
+            "vars.PRODUCT_OWNER_LOGIN",
+            "wishsoul",
+            "create_adr.py",
+            "<!-- wifiguard-decision-required -->",
+            "<!-- wifiguard-decision-approved -->",
+            "independent ADR pull request",
+        },
+    },
+    "decision-digest.yml": {
+        "on": {
+            "schedule": [{"cron": "0 1 * * *"}],
+            "workflow_dispatch": {},
+        },
+        "permissions": {"contents": "read", "issues": "write"},
+        "job_ids": {"update-development-inbox"},
+        "uses": {"actions/github-script@v7"},
+        "required_strings": {
+            "<!-- wifiguard-ai-development-inbox -->",
+            "decision:required",
+            "human:review-required",
+            "human:debug-required",
+            "spec:revalidation-required",
+            "codex:ready",
+            "release:approval-required",
+        },
+    },
+    "ci.yml": {
+        "on": {"pull_request": {}, "push": {"branches": ["main"]}},
+        "permissions": {"contents": "read"},
+        "concurrency": {
+            "group": "ci-${{ github.ref }}",
+            "cancel-in-progress": True,
+        },
+        "job_ids": {"governance-tests"},
+        "uses": {"actions/checkout@v5"},
+        "required_strings": {
+            "python3 -m unittest discover -s Tests/Governance",
+            "validate_repository.py",
+            "python3 -m compileall scripts Tests",
+            "git diff --check",
+            "governance-tests",
         },
     },
 }
@@ -640,6 +735,8 @@ def validate_workflow_contracts(root: Path) -> ValidationResult:
         if not isinstance(jobs, dict) or not jobs:
             result.error("invalid_workflow", relative, "Workflow jobs must be an object")
         else:
+            if set(jobs) != contract["job_ids"]:
+                result.error("invalid_workflow", relative, "Workflow job IDs are not exact")
             for job_name, job in jobs.items():
                 if not isinstance(job, dict):
                     result.error(
@@ -661,6 +758,8 @@ def validate_workflow_contracts(root: Path) -> ValidationResult:
 
         if _workflow_uses(document) != contract["uses"]:
             result.error("invalid_workflow", relative, "Workflow actions are not exact")
+        if "concurrency" in contract and document.get("concurrency") != contract["concurrency"]:
+            result.error("invalid_workflow", relative, "Workflow concurrency is not exact")
         if _contains_contents_write(document):
             result.error("invalid_workflow", relative, "contents: write is forbidden")
 
