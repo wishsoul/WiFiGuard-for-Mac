@@ -9,21 +9,25 @@ import subprocess
 from typing import Mapping
 
 if __package__:
+    from .baseline_loader import load_baseline_ids
     from .governance_core import (
+        BASELINE_ID_RE,
+        REQUIREMENT_ID_RE,
         ValidationResult,
         extract_markdown_section,
         normalize_repo_path,
-        parse_metadata_values,
-        parse_requirement_ids,
+        parse_strict_metadata_list,
     )
     from .validate_repository import load_registered_requirement_ids
 else:
+    from baseline_loader import load_baseline_ids
     from governance_core import (
+        BASELINE_ID_RE,
+        REQUIREMENT_ID_RE,
         ValidationResult,
         extract_markdown_section,
         normalize_repo_path,
-        parse_metadata_values,
-        parse_requirement_ids,
+        parse_strict_metadata_list,
     )
     from validate_repository import load_registered_requirement_ids
 
@@ -56,6 +60,11 @@ def _list_items(section: str) -> list[str]:
     return re.findall(r"(?m)^\s*[-*]\s+(.+?)\s*$", section)
 
 
+def dependency_numbers(body: str) -> list[int]:
+    section = extract_markdown_section(body, "Dependencies") or ""
+    return sorted({int(value) for value in re.findall(r"#(\d+)", section)})
+
+
 def validate_issue_body(body: str, context: IssueValidationContext) -> ValidationResult:
     result = ValidationResult()
     sections = {
@@ -65,7 +74,14 @@ def validate_issue_body(body: str, context: IssueValidationContext) -> Validatio
         if not value:
             result.error("missing_field", name, f"{name} is required")
 
-    baselines = parse_metadata_values(body, "Baseline")
+    product_baseline = sections.get("Product baseline") or ""
+    try:
+        baselines = parse_strict_metadata_list(
+            product_baseline, "Baseline", BASELINE_ID_RE
+        )
+    except ValueError as error:
+        result.error("invalid_baseline_metadata", "Product baseline", str(error))
+        baselines = []
     if len(baselines) != 1:
         result.error(
             "missing_baseline", "Product baseline", "Exactly one Baseline is required"
@@ -73,8 +89,13 @@ def validate_issue_body(body: str, context: IssueValidationContext) -> Validatio
     elif baselines[0] not in context.known_baselines:
         result.error("unknown_baseline", "Product baseline", baselines[0])
 
-    requirement_values = parse_metadata_values(body, "Requirements")
-    requirement_ids = parse_requirement_ids(",".join(requirement_values))
+    try:
+        requirement_ids = parse_strict_metadata_list(
+            product_baseline, "Requirements", REQUIREMENT_ID_RE
+        )
+    except ValueError as error:
+        result.error("invalid_requirement_metadata", "Product baseline", str(error))
+        requirement_ids = []
     if not requirement_ids:
         result.error(
             "missing_requirements",
@@ -109,16 +130,14 @@ def validate_issue_body(body: str, context: IssueValidationContext) -> Validatio
 
     dependency_section = sections.get("Dependencies") or ""
     if dependency_section.strip() != "Blocked by: None":
-        dependency_numbers = [
-            int(value) for value in re.findall(r"#(\d+)", dependency_section)
-        ]
-        if not dependency_numbers:
+        blocked_by = dependency_numbers(body)
+        if not blocked_by:
             result.error(
                 "missing_dependencies",
                 "Dependencies",
                 "Use Blocked by: None or Issue numbers",
             )
-        for number in dependency_numbers:
+        for number in blocked_by:
             state = context.dependency_states.get(number)
             if state is None:
                 result.error(
@@ -145,21 +164,6 @@ def validate_issue_body(body: str, context: IssueValidationContext) -> Validatio
     }:
         result.error("invalid_human_gate", "Human gate", human_gate)
     return result
-
-
-def _load_baseline_ids(directory: Path) -> frozenset[str]:
-    if not directory.is_dir():
-        raise ValueError(f"baseline directory is missing: {directory}")
-    baseline_ids: set[str] = set()
-    for path in sorted(directory.glob("BL-*.yaml")):
-        text = path.read_text(encoding="utf-8")
-        matches = re.findall(r"(?m)^id:\s*(\S+)\s*$", text)
-        if len(matches) != 1 or path.stem != matches[0]:
-            raise ValueError(f"invalid baseline identity: {path}")
-        if matches[0] in baseline_ids:
-            raise ValueError(f"duplicate baseline id: {matches[0]}")
-        baseline_ids.add(matches[0])
-    return frozenset(baseline_ids)
 
 
 def _load_dependency_states(path: Path) -> dict[int, str]:
@@ -194,7 +198,7 @@ def _load_live_issue(repository: str, issue: int) -> tuple[str, dict[int, str]]:
         raise ValueError("GitHub Issue response is missing body")
     body = document["body"]
     states: dict[int, str] = {}
-    for number in sorted({int(value) for value in re.findall(r"#(\d+)", body)}):
+    for number in dependency_numbers(body):
         dependency = _run_gh_json(
             ["issue", "view", str(number), "--repo", repository, "--json", "state"]
         )
@@ -248,10 +252,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     try:
-        known_baselines = _load_baseline_ids(args.baselines_dir)
         known_requirements = frozenset(
             load_registered_requirement_ids(args.requirements_file)
         )
+        known_baselines = load_baseline_ids(args.baselines_dir, known_requirements)
         if offline:
             body = args.body_file.read_text(encoding="utf-8")
             states = (

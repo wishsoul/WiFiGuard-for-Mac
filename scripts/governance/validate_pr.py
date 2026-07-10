@@ -8,26 +8,28 @@ import re
 import subprocess
 
 if __package__:
+    from .baseline_loader import load_baseline_ids
     from .governance_core import (
+        BASELINE_ID_RE,
+        REQUIREMENT_ID_RE,
         ValidationResult,
         extract_markdown_section,
         normalize_repo_path,
-        parse_metadata_values,
-        parse_requirement_ids,
+        parse_strict_metadata_list,
         path_matches,
     )
-    from .validate_issue import _load_baseline_ids
     from .validate_repository import load_registered_requirement_ids
 else:
+    from baseline_loader import load_baseline_ids
     from governance_core import (
+        BASELINE_ID_RE,
+        REQUIREMENT_ID_RE,
         ValidationResult,
         extract_markdown_section,
         normalize_repo_path,
-        parse_metadata_values,
-        parse_requirement_ids,
+        parse_strict_metadata_list,
         path_matches,
     )
-    from validate_issue import _load_baseline_ids
     from validate_repository import load_registered_requirement_ids
 
 
@@ -52,8 +54,22 @@ def validate_pr_contract(
             "missing_issue_link", "Linked issue", "PR must close exactly one Issue"
         )
 
-    pr_baselines = parse_metadata_values(pr_body, "Baseline")
-    issue_baselines = parse_metadata_values(issue_body, "Baseline")
+    pr_product_baseline = extract_markdown_section(pr_body, "Product baseline") or ""
+    pr_requirement_section = extract_markdown_section(pr_body, "Requirement IDs") or ""
+    issue_product_baseline = (
+        extract_markdown_section(issue_body, "Product baseline") or ""
+    )
+    try:
+        pr_baselines = parse_strict_metadata_list(
+            pr_product_baseline, "Baseline", BASELINE_ID_RE
+        )
+        issue_baselines = parse_strict_metadata_list(
+            issue_product_baseline, "Baseline", BASELINE_ID_RE
+        )
+    except ValueError as error:
+        result.error("invalid_baseline_metadata", "Product baseline", str(error))
+        pr_baselines = []
+        issue_baselines = []
     if len(pr_baselines) != 1 or pr_baselines != issue_baselines:
         result.error(
             "baseline_mismatch",
@@ -63,12 +79,17 @@ def validate_pr_contract(
     elif pr_baselines[0] not in known_baselines:
         result.error("unknown_baseline", "Product baseline", pr_baselines[0])
 
-    pr_requirements = parse_requirement_ids(
-        ",".join(parse_metadata_values(pr_body, "Requirements"))
-    )
-    issue_requirements = parse_requirement_ids(
-        ",".join(parse_metadata_values(issue_body, "Requirements"))
-    )
+    try:
+        pr_requirements = parse_strict_metadata_list(
+            pr_requirement_section, "Requirements", REQUIREMENT_ID_RE
+        )
+        issue_requirements = parse_strict_metadata_list(
+            issue_product_baseline, "Requirements", REQUIREMENT_ID_RE
+        )
+    except ValueError as error:
+        result.error("invalid_requirement_metadata", "Requirement IDs", str(error))
+        pr_requirements = []
+        issue_requirements = []
     if pr_requirements != issue_requirements:
         result.error(
             "requirement_mismatch",
@@ -227,10 +248,10 @@ def main(argv: list[str] | None = None) -> int:
         _print_result(result, args.format)
         return 1
     try:
-        known_baselines = _load_baseline_ids(args.baselines_dir)
         known_requirements = frozenset(
             load_registered_requirement_ids(args.requirements_file)
         )
+        known_baselines = load_baseline_ids(args.baselines_dir, known_requirements)
         if live:
             pr_body, issue_body, changed_paths = _load_live_pr(
                 args.repository, args.pr

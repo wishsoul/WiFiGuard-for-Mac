@@ -29,7 +29,49 @@ def decision_comment() -> dict[str, object]:
     }
 
 
+def webhook_comment(login: str = "wishsoul") -> dict[str, object]:
+    return {
+        "body": "DECISION: A",
+        "user": {"login": login},
+        "created_at": "2026-07-10T10:00:00Z",
+    }
+
+
 class CreateADRTests(unittest.TestCase):
+    def test_webhook_comment_is_accepted_without_weakening_owner_check(self) -> None:
+        record = parse_decision(decision_issue(), webhook_comment(), "wishsoul")
+        self.assertEqual(record.option, "A")
+        self.assertEqual(record.owner, "wishsoul")
+        self.assertEqual(record.decided_at, "2026-07-10T10:00:00Z")
+
+        with self.assertRaisesRegex(ValueError, "owner_mismatch"):
+            parse_decision(decision_issue(), webhook_comment("not-wishsoul"), "wishsoul")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            issue_path = root / "issue.json"
+            comment_path = root / "comment.json"
+            output = root / "adr"
+            output.mkdir()
+            issue_path.write_text(json.dumps(decision_issue()), encoding="utf-8")
+            comment_path.write_text(json.dumps(webhook_comment()), encoding="utf-8")
+            stdout = StringIO()
+            with redirect_stdout(stdout):
+                exit_code = main(
+                    [
+                        "--issue-json",
+                        str(issue_path),
+                        "--comment-json",
+                        str(comment_path),
+                        "--expected-owner",
+                        "wishsoul",
+                        "--output-dir",
+                        str(output),
+                    ]
+                )
+            self.assertEqual(exit_code, 0, stdout.getvalue())
+            self.assertTrue((output / "ADR-DRAFT-ISSUE-17.md").is_file())
+
     def test_owner_mismatch_is_rejected(self) -> None:
         with self.assertRaisesRegex(ValueError, "owner_mismatch"):
             parse_decision(decision_issue(), decision_comment(), "someone-else")

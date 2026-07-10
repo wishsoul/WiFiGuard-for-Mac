@@ -22,11 +22,18 @@ MARKDOWN_REQUIREMENT_RE = re.compile(
 REGISTRY_REQUIREMENT_RE = re.compile(
     rf"(?ms)^  - id:\s+({REQUIREMENT_PATTERN})\s*$\n?.*?(?=^  - id:\s+|\Z)"
 )
-SPEC_PATHS = (
-    "docs/product/PRD.md",
-    "docs/product/requirements.yaml",
-    "docs/ux/UX.md",
-    "docs/architecture/architecture.md",
+GOVERNED_PREFIXES = (
+    "docs/product/",
+    "docs/ux/",
+    "docs/architecture/",
+    "docs/adr/",
+    "docs/baselines/",
+)
+HIGH_RISK_PATHS = frozenset(
+    (
+        "docs/architecture/security-boundaries.md",
+        "docs/architecture/dependency-rules.md",
+    )
 )
 
 
@@ -79,12 +86,17 @@ def detect_spec_impact(documents: Mapping[str, tuple[str, str]]) -> SpecImpact:
     for path, (base_text, head_text) in sorted(documents.items()):
         if base_text == head_text:
             continue
-        if path in {"docs/product/PRD.md", "docs/product/requirements.yaml"}:
-            for change in compare_requirement_blocks(base_text, head_text):
-                by_id[change.requirement_id] = change
-        elif path.startswith(
-            ("docs/ux/", "docs/architecture/", "docs/adr/", "docs/baselines/")
+        if path in HIGH_RISK_PATHS or path.startswith(
+            ("docs/adr/", "docs/baselines/")
         ):
+            requires_full = True
+        elif path in {"docs/product/PRD.md", "docs/product/requirements.yaml"}:
+            block_changes = compare_requirement_blocks(base_text, head_text)
+            for change in block_changes:
+                by_id[change.requirement_id] = change
+            if not block_changes:
+                requires_full = True
+        elif path.startswith(GOVERNED_PREFIXES):
             explicit_ids = set(parse_requirement_ids(base_text + "\n" + head_text))
             if explicit_ids:
                 for requirement_id in sorted(explicit_ids):
@@ -110,21 +122,28 @@ def _git_text(ref: str, path: str) -> str:
     return completed.stdout
 
 
-def _load_git_documents(base: str, head: str) -> dict[str, tuple[str, str]]:
-    added = _run_git(["diff", "--diff-filter=A", "--name-only", base, head])
-    if added.returncode != 0:
-        detail = added.stderr.strip() or f"exit status {added.returncode}"
+def _git_path_exists(ref: str, path: str) -> bool:
+    completed = _run_git(["ls-tree", "-z", "--name-only", ref, "--", path])
+    if completed.returncode != 0:
+        detail = completed.stderr.strip() or f"exit status {completed.returncode}"
         raise ValueError(detail)
-    added_paths = set(added.stdout.splitlines())
+    return completed.stdout.rstrip("\0") == path
+
+
+def _load_git_documents(base: str, head: str) -> dict[str, tuple[str, str]]:
+    changed = _run_git(["diff", "--name-only", base, head])
+    if changed.returncode != 0:
+        detail = changed.stderr.strip() or f"exit status {changed.returncode}"
+        raise ValueError(detail)
+    changed_paths = sorted(
+        path
+        for path in changed.stdout.splitlines()
+        if path.startswith(GOVERNED_PREFIXES)
+    )
     documents: dict[str, tuple[str, str]] = {}
-    for path in SPEC_PATHS:
-        try:
-            base_text = _git_text(base, path)
-        except ValueError:
-            if path not in added_paths:
-                raise
-            base_text = ""
-        head_text = _git_text(head, path)
+    for path in changed_paths:
+        base_text = _git_text(base, path) if _git_path_exists(base, path) else ""
+        head_text = _git_text(head, path) if _git_path_exists(head, path) else ""
         documents[path] = (base_text, head_text)
     return documents
 

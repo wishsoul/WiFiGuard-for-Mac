@@ -6,6 +6,7 @@ from pathlib import PurePosixPath
 import re
 
 REQUIREMENT_ID_RE = re.compile(r"\b(?:FR|NFR)-(?:[A-Z][A-Z0-9]*-)*\d{3}\b")
+BASELINE_ID_RE = re.compile(r"BL-v[0-9]+(?:\.[0-9]+)*")
 
 
 @dataclass(frozen=True)
@@ -55,6 +56,27 @@ def parse_metadata_values(body: str, label: str) -> list[str]:
 
 def parse_requirement_ids(value: str) -> list[str]:
     return list(dict.fromkeys(REQUIREMENT_ID_RE.findall(value)))
+
+
+def parse_strict_metadata_list(
+    section: str, label: str, token_pattern: re.Pattern[str]
+) -> list[str]:
+    values = re.findall(
+        rf"(?mi)^\s*(?:[-*]\s*)?{re.escape(label)}\s*:\s*([^\r\n]*)$",
+        section,
+    )
+    if not values:
+        return []
+    if len(values) != 1:
+        raise ValueError(f"{label} metadata must appear exactly once")
+    items = [item.strip() for item in values[0].split(",")]
+    if any(not item for item in items):
+        raise ValueError(f"{label} metadata contains an empty entry")
+    if any(token_pattern.fullmatch(item) is None for item in items):
+        raise ValueError(f"{label} metadata contains an invalid token")
+    if len(set(items)) != len(items):
+        raise ValueError(f"{label} metadata contains a duplicate entry")
+    return items
 
 
 def normalize_repo_path(raw: str) -> str:

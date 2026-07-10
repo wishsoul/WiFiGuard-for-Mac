@@ -62,6 +62,20 @@ EXPECTED_REQUIREMENTS = {
     "FR-092": "报告导出",
 }
 
+
+def _valid_future_baseline() -> str:
+    requirements = "\n".join(f"  - {item}" for item in sorted(EXPECTED_REQUIREMENTS))
+    return (
+        "id: BL-v1\n"
+        'created_at: "2026-07-10T00:00:00Z"\n'
+        f"prd_commit: {'a' * 40}\n"
+        f"ux_commit: {'b' * 40}\n"
+        f"architecture_commit: {'c' * 40}\n"
+        "accepted_adrs: []\n"
+        "requirements:\n"
+        f"{requirements}\n"
+    )
+
 CANONICAL_DOCUMENT_HASHES = {
     "docs/product/PRD.md": "4c70bfc09768c524a2f6f0a2782a19b1f2b06550a1944cce1b7ac2f0483c160b",
     "docs/ux/UX.md": "99814735ac5654991f3f6e40e401d7221cef40a086c717115dc942e427aaedd3",
@@ -95,6 +109,16 @@ class RepositoryContractTests(unittest.TestCase):
     def _copy_contract_root(self, directory: str) -> Path:
         root = Path(directory)
         shutil.copytree(ROOT / "docs", root / "docs")
+        return root
+
+    def _copy_repository_root(self, directory: str) -> Path:
+        root = Path(directory)
+        shutil.copytree(
+            ROOT,
+            root,
+            dirs_exist_ok=True,
+            ignore=shutil.ignore_patterns(".git", ".superpowers", "__pycache__", "*.pyc"),
+        )
         return root
 
     def test_canonical_source_documents_exist(self) -> None:
@@ -368,6 +392,24 @@ class RepositoryContractTests(unittest.TestCase):
     def test_no_concrete_baseline_is_created(self) -> None:
         concrete = list((ROOT / "docs/baselines").glob("BL-*.yaml"))
         self.assertEqual(concrete, [])
+
+    def test_repository_validator_accepts_a_valid_future_baseline(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._copy_repository_root(directory)
+            (root / "docs/baselines/BL-v1.yaml").write_text(
+                _valid_future_baseline(), encoding="utf-8"
+            )
+            result = validate_repository(root)
+        self.assertTrue(result.ok, result.to_dict())
+
+    def test_repository_validator_rejects_a_malformed_future_baseline(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._copy_repository_root(directory)
+            (root / "docs/baselines/BL-v1.yaml").write_text(
+                _valid_future_baseline() + "unknown: true\n", encoding="utf-8"
+            )
+            result = validate_repository(root)
+        self.assertIn("invalid_baseline", {error.code for error in result.errors})
 
     def test_dependency_policy_enforces_gateway_direction(self) -> None:
         policy = (ROOT / "docs/architecture/dependency-rules.md").read_text()

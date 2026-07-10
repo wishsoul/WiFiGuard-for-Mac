@@ -8,8 +8,10 @@ import shutil
 import subprocess
 
 if __package__:
+    from .baseline_loader import BaselineValidationError, load_baseline_ids
     from .governance_core import REQUIREMENT_ID_RE, ValidationResult
 else:
+    from baseline_loader import BaselineValidationError, load_baseline_ids
     from governance_core import REQUIREMENT_ID_RE, ValidationResult
 
 
@@ -1132,10 +1134,12 @@ def validate_repository(root: Path) -> ValidationResult:
                 "legacy_path", legacy, f"Legacy source path still exists: {legacy}"
             )
 
+    registry_requirement_ids: frozenset[str] | None = None
     try:
         registry_requirements = _load_registered_requirements(
             root / "docs/product/requirements.yaml"
         )
+        registry_requirement_ids = frozenset(registry_requirements)
         prd_requirements = _load_prd_requirements(root / "docs/product/PRD.md")
         if registry_requirements != prd_requirements:
             missing_ids = sorted(prd_requirements.keys() - registry_requirements.keys())
@@ -1179,11 +1183,17 @@ def validate_repository(root: Path) -> ValidationResult:
             "invalid_registry", "docs/product/requirements.yaml", str(error)
         )
 
-    for path in sorted((root / "docs/baselines").glob("BL-*.yaml")):
+    baseline_directory = root / "docs/baselines"
+    if registry_requirement_ids is not None:
+        try:
+            load_baseline_ids(baseline_directory, registry_requirement_ids)
+        except BaselineValidationError as error:
+            result.error("invalid_baseline", "docs/baselines", str(error))
+    elif any(baseline_directory.glob("BL-*.yaml")):
         result.error(
-            "premature_baseline",
-            str(path.relative_to(root)),
-            "Bootstrap PR cannot create a concrete Baseline",
+            "invalid_baseline",
+            "docs/baselines",
+            "Cannot validate Baselines without a valid Requirement registry",
         )
 
     ruby = shutil.which("ruby")

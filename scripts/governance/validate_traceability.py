@@ -8,10 +8,12 @@ import re
 import subprocess
 
 if __package__:
-    from .governance_core import ValidationResult, normalize_repo_path, parse_requirement_ids
+    from .baseline_loader import BaselineValidationError, load_baseline_document
+    from .governance_core import ValidationResult, normalize_repo_path
     from .validate_repository import load_registered_requirement_ids
 else:
-    from governance_core import ValidationResult, normalize_repo_path, parse_requirement_ids
+    from baseline_loader import BaselineValidationError, load_baseline_document
+    from governance_core import ValidationResult, normalize_repo_path
     from validate_repository import load_registered_requirement_ids
 
 
@@ -63,27 +65,14 @@ def validate_traceability(
     )
     for path in baseline_paths:
         text = documents.get(path, "")
-        required_fields = (
-            "id",
-            "created_at",
-            "prd_commit",
-            "ux_commit",
-            "architecture_commit",
-            "accepted_adrs",
-            "requirements",
-        )
-        if any(
-            re.search(rf"(?m)^{re.escape(field)}:", text) is None
-            for field in required_fields
-        ):
-            result.error(
-                "invalid_baseline",
-                path,
-                "Concrete Baseline is missing required fields",
+        try:
+            load_baseline_document(
+                text,
+                expected_id=Path(path).stem,
+                known_requirements=known_requirements,
             )
-        for requirement_id in parse_requirement_ids(text):
-            if requirement_id not in known_requirements:
-                result.error("unknown_requirement", path, requirement_id)
+        except BaselineValidationError as error:
+            result.error(error.code, path, str(error))
     return result
 
 

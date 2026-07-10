@@ -55,6 +55,35 @@ class ValidatePRTests(unittest.TestCase):
         )
         self.assert_error(result, "requirement_mismatch")
 
+    def test_requirement_metadata_grammar_rejects_invalid_lists(self) -> None:
+        invalid_values = {
+            "leftover": "FR-001, NOT-AN-ID",
+            "duplicate": "FR-001, FR-001",
+            "empty entry": "FR-001, , NFR-SEC-004",
+            "trailing entry": "FR-001, NFR-SEC-004,",
+        }
+        for name, value in invalid_values.items():
+            with self.subTest(case=name):
+                pr_body = self.pr_body.replace("FR-001, NFR-SEC-004", value)
+                issue_body = self.issue_body.replace("FR-001, NFR-SEC-004", value)
+                result = self.validate(pr_body, issue_body, ["docs/README.md"])
+                self.assert_error(result, "invalid_requirement_metadata")
+
+    def test_metadata_outside_canonical_pr_sections_is_ignored(self) -> None:
+        pr_body = self.pr_body.replace(
+            "- Baseline: BL-v0.3", "Current approved snapshot."
+        ).replace(
+            "- Requirements: FR-001, NFR-SEC-004", "See linked Issue."
+        )
+        pr_body += (
+            "\n\n## Scope\n- Baseline: BL-v0.3\n"
+            "- Requirements: FR-001, NFR-SEC-004\n"
+        )
+        result = self.validate(pr_body, self.issue_body, ["docs/README.md"])
+        codes = {error.code for error in result.errors}
+        self.assertIn("baseline_mismatch", codes)
+        self.assertIn("requirement_mismatch", codes)
+
     def test_path_outside_allowed_rules_is_rejected(self) -> None:
         result = self.validate(self.pr_body, self.issue_body, ["Package.swift"])
         self.assert_error(result, "path_not_allowed")

@@ -47,6 +47,8 @@ def parse_decision(
         raise ValueError("invalid_decision_issue: malformed Decision Issue")
 
     author = comment.get("author")
+    if not isinstance(author, dict):
+        author = comment.get("user")
     login = author.get("login") if isinstance(author, dict) else None
     if login != expected_owner:
         raise ValueError("owner_mismatch: Decision comment author is not the owner")
@@ -59,6 +61,8 @@ def parse_decision(
     if match is None:
         raise ValueError("invalid_decision: expected an exact DECISION response")
     decided_at = comment.get("createdAt")
+    if decided_at is None:
+        decided_at = comment.get("created_at")
     if not isinstance(decided_at, str) or not decided_at:
         raise ValueError("invalid_decision: missing decision timestamp")
 
