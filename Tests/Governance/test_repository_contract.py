@@ -389,9 +389,12 @@ class RepositoryContractTests(unittest.TestCase):
             ["Proposed", "Accepted", "Deprecated", "Superseded"],
         )
 
-    def test_no_concrete_baseline_is_created(self) -> None:
+    def test_first_concrete_baseline_is_present_and_valid(self) -> None:
+        expected = ROOT / "docs/baselines/BL-v1.yaml"
         concrete = list((ROOT / "docs/baselines").glob("BL-*.yaml"))
-        self.assertEqual(concrete, [])
+        self.assertEqual(concrete, [expected])
+        result = validate_repository(ROOT)
+        self.assertTrue(result.ok, result.to_dict())
 
     def test_repository_validator_accepts_a_valid_future_baseline(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
