@@ -131,13 +131,13 @@ def _git_path_exists(ref: str, path: str) -> bool:
 
 
 def _load_git_documents(base: str, head: str) -> dict[str, tuple[str, str]]:
-    changed = _run_git(["diff", "--name-only", base, head])
+    changed = _run_git(["diff", "--no-renames", "--name-only", "-z", base, head])
     if changed.returncode != 0:
         detail = changed.stderr.strip() or f"exit status {changed.returncode}"
         raise ValueError(detail)
     changed_paths = sorted(
         path
-        for path in changed.stdout.splitlines()
+        for path in changed.stdout.split("\0")
         if path.startswith(GOVERNED_PREFIXES)
     )
     documents: dict[str, tuple[str, str]] = {}

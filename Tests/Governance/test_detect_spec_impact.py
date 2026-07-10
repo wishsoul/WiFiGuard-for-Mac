@@ -12,6 +12,45 @@ from scripts.governance.detect_spec_impact import (
 
 
 class DetectSpecImpactTests(unittest.TestCase):
+    def test_git_mode_treats_rename_out_of_governed_tree_as_deletion(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def git(*arguments: str) -> str:
+                completed = subprocess.run(
+                    ["git", *arguments],
+                    cwd=root,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                return completed.stdout.strip()
+
+            git("init", "-q")
+            git("config", "user.email", "governance@example.invalid")
+            git("config", "user.name", "Governance Test")
+            governed = root / "docs/adr/ADR-0001.md"
+            governed.parent.mkdir(parents=True)
+            governed.write_text("# ADR-0001\n", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-qm", "base")
+            base = git("rev-parse", "HEAD")
+
+            git("mv", "docs/adr/ADR-0001.md", "archived-ADR-0001.md")
+            git("commit", "-qm", "rename out")
+            head = git("rev-parse", "HEAD")
+
+            previous = Path.cwd()
+            try:
+                os.chdir(root)
+                documents = _load_git_documents(base, head)
+            finally:
+                os.chdir(previous)
+
+        self.assertEqual(set(documents), {"docs/adr/ADR-0001.md"})
+        self.assertEqual(documents["docs/adr/ADR-0001.md"][1], "")
+        self.assertTrue(detect_spec_impact(documents).requires_full_revalidation)
+
     def test_git_mode_discovers_every_changed_governed_path(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
