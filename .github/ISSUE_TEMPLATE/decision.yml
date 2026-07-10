@@ -1,0 +1,59 @@
+name: Decision
+description: Request a product-owner decision before blocked work continues.
+title: "[Decision] "
+labels: []
+body:
+  - type: textarea
+    id: decision_question
+    attributes:
+      label: Decision question
+      description: State the single decision that must be made.
+    validations:
+      required: true
+  - type: textarea
+    id: why_now
+    attributes:
+      label: Why now
+      description: Explain why the decision is required now.
+    validations:
+      required: true
+  - type: textarea
+    id: blocked_work
+    attributes:
+      label: Blocked work
+      description: Identify the Issue, PR, or task that must remain blocked.
+    validations:
+      required: true
+  - type: textarea
+    id: option_a
+    attributes:
+      label: Option A
+      description: Describe the option and its trade-offs.
+    validations:
+      required: true
+  - type: textarea
+    id: option_b
+    attributes:
+      label: Option B
+      description: Describe the option and its trade-offs.
+    validations:
+      required: true
+  - type: textarea
+    id: option_c
+    attributes:
+      label: Option C
+      description: Describe the option and its trade-offs, or state why it is not applicable.
+    validations:
+      required: true
+  - type: textarea
+    id: recommendation
+    attributes:
+      label: Recommendation
+      description: Recommend one option without treating the recommendation as approval.
+    validations:
+      required: true
+  - type: textarea
+    id: owner_response
+    attributes:
+      label: Owner response
+      description: "Respond in a comment with DECISION: A, DECISION: B, or DECISION: C; only wishsoul can approve."

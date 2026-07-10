@@ -72,6 +72,115 @@ PRD_REQUIREMENT_HEADING_RE = re.compile(
     r"\s+([^\r\n]+)$"
 )
 
+TEMPLATE_FORM_FILES = frozenset(
+    (
+        "feature.yml",
+        "engineering-task.yml",
+        "bug.yml",
+        "decision.yml",
+        "change-request.yml",
+        "security-review.yml",
+    )
+)
+
+DEVELOPMENT_FORM_FILES = TEMPLATE_FORM_FILES - {"decision.yml"}
+
+REQUIRED_DEVELOPMENT_FIELDS = {
+    "objective": "Objective",
+    "baseline": "Product baseline",
+    "requirements": "Requirements",
+    "context": "Context",
+    "in_scope": "In scope",
+    "out_of_scope": "Out of scope",
+    "acceptance": "Acceptance criteria",
+    "tests": "Test requirements",
+    "allowed_paths": "Allowed paths",
+    "forbidden_paths": "Forbidden paths",
+    "dependencies": "Dependencies",
+    "risk": "Risk",
+    "human_gate": "Human gate",
+    "completion_evidence": "Completion evidence",
+}
+
+REQUIRED_DECISION_FIELDS = frozenset(
+    (
+        "decision_question",
+        "why_now",
+        "blocked_work",
+        "option_a",
+        "option_b",
+        "option_c",
+        "recommendation",
+        "owner_response",
+    )
+)
+
+REQUIRED_AGENT_HEADINGS = (
+    "Source of truth priority",
+    "Required task protocol",
+    "Mandatory decision escalation",
+    "Security boundaries",
+    "Allowed behavior",
+    "Forbidden behavior",
+    "AI loop limits",
+    "Completion commands",
+    "Pull request rules",
+    "Codebase Knowledge Graph",
+)
+
+REQUIRED_AGENT_MARKERS = (
+    "Current Issue",
+    "referenced Product Baseline",
+    "accepted ADRs",
+    "fail closed",
+    "Do not weaken, delete, skip, or bypass tests",
+    "at most two automated repair attempts",
+    "same root cause",
+    "human:debug-required",
+    "Do not approve or merge your own pull request",
+    "Do not publish a release",
+    "docs/architecture/security-boundaries.md",
+    "<!-- codebase-memory-mcp:start -->",
+    "1. `search_graph`",
+    "2. `trace_path`",
+    "3. `get_code_snippet`",
+    "4. `query_graph`",
+    "5. `get_architecture`",
+    "<!-- codebase-memory-mcp:end -->",
+)
+
+REQUIRED_PR_HEADINGS = (
+    "Linked issue",
+    "Product baseline",
+    "Requirement IDs",
+    "Risk",
+    "Human gate",
+    "Scope",
+    "Test evidence",
+    "Limitations",
+    "Decisions",
+)
+
+REQUIRED_CODEOWNER_LINES = frozenset(
+    (
+        "* @wishsoul",
+        "/docs/product/** @wishsoul",
+        "/docs/baselines/** @wishsoul",
+        "/docs/adr/** @wishsoul",
+        "/docs/ux/** @wishsoul",
+        "/docs/architecture/security-boundaries.md @wishsoul",
+        "/Packages/ScanPolicy/** @wishsoul",
+        "/Packages/SecurityFoundation/** @wishsoul",
+        "/Helpers/** @wishsoul",
+        "/.github/** @wishsoul",
+        "/AGENTS.md @wishsoul",
+        "/Package.swift @wishsoul",
+    )
+)
+
+FORM_FIELD_BLOCK_RE = re.compile(r"(?ms)^  - type:.*?(?=^  - type:|\Z)")
+FORM_FIELD_ID_RE = re.compile(r"(?m)^\s+id:\s*([a-z0-9_]+)\s*$")
+
 
 def _load_registered_requirements(path: Path) -> dict[str, str]:
     ruby = shutil.which("ruby")
@@ -177,8 +286,185 @@ def _load_prd_requirements(path: Path) -> dict[str, str]:
     return requirements
 
 
+def _read_contract_text(
+    root: Path, relative: str, result: ValidationResult
+) -> str | None:
+    path = root / relative
+    if not path.is_file():
+        result.error(
+            "missing_path", relative, f"Required template file is missing: {relative}"
+        )
+        return None
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as error:
+        result.error("invalid_utf8", relative, str(error))
+    except OSError as error:
+        result.error("unreadable_path", relative, str(error))
+    return None
+
+
+def _require_marker(
+    result: ValidationResult, relative: str, text: str, marker: str
+) -> None:
+    if marker not in text:
+        result.error(
+            "missing_marker", relative, f"Required marker is missing: {marker}"
+        )
+
+
+def _field_blocks(text: str) -> dict[str, str]:
+    blocks: dict[str, str] = {}
+    for block in FORM_FIELD_BLOCK_RE.findall(text):
+        match = FORM_FIELD_ID_RE.search(block)
+        if match is not None:
+            blocks[match.group(1)] = block
+    return blocks
+
+
+def validate_template_contracts(root: Path) -> ValidationResult:
+    result = ValidationResult()
+    template_directory = root / ".github/ISSUE_TEMPLATE"
+    actual_forms = {
+        path.name for path in template_directory.glob("*.yml")
+    } - {"config.yml"}
+    for filename in sorted(actual_forms - TEMPLATE_FORM_FILES):
+        relative = f".github/ISSUE_TEMPLATE/{filename}"
+        result.error("unexpected_path", relative, f"Unexpected Issue Form: {relative}")
+
+    paths = (
+        "AGENTS.md",
+        ".github/ISSUE_TEMPLATE/config.yml",
+        *(f".github/ISSUE_TEMPLATE/{name}" for name in sorted(TEMPLATE_FORM_FILES)),
+        ".github/PULL_REQUEST_TEMPLATE.md",
+        ".github/CODEOWNERS",
+    )
+    texts = {
+        relative: text
+        for relative in paths
+        if (text := _read_contract_text(root, relative, result)) is not None
+    }
+
+    config_relative = ".github/ISSUE_TEMPLATE/config.yml"
+    if (config := texts.get(config_relative)) is not None:
+        _require_marker(result, config_relative, config, "blank_issues_enabled: false")
+        _require_marker(
+            result,
+            config_relative,
+            config,
+            "https://github.com/wishsoul/WiFiGuard-for-Mac/discussions",
+        )
+
+    for filename in sorted(DEVELOPMENT_FORM_FILES):
+        relative = f".github/ISSUE_TEMPLATE/{filename}"
+        if (text := texts.get(relative)) is None:
+            continue
+        blocks = _field_blocks(text)
+        for field_id, label in REQUIRED_DEVELOPMENT_FIELDS.items():
+            block = blocks.get(field_id)
+            if block is None:
+                _require_marker(result, relative, text, f"id: {field_id}")
+                continue
+            _require_marker(result, relative, block, f"label: {label}")
+            _require_marker(result, relative, block, "required: true")
+        for checkbox_id in ("authorization_confirmation", "scope_confirmation"):
+            block = blocks.get(checkbox_id)
+            if block is None:
+                _require_marker(result, relative, text, f"id: {checkbox_id}")
+                continue
+            _require_marker(result, relative, block, "type: checkboxes")
+            _require_marker(result, relative, block, "required: true")
+        for option in ("Low", "Medium", "High", "Critical"):
+            _require_marker(result, relative, blocks.get("risk", ""), f"- {option}")
+        for option in (
+            "None",
+            "Product",
+            "UX",
+            "Security",
+            "Architecture",
+            "Release",
+        ):
+            _require_marker(
+                result, relative, blocks.get("human_gate", ""), f"- {option}"
+            )
+
+    decision_relative = ".github/ISSUE_TEMPLATE/decision.yml"
+    if (decision := texts.get(decision_relative)) is not None:
+        decision_ids = set(_field_blocks(decision))
+        for field_id in sorted(REQUIRED_DECISION_FIELDS - decision_ids):
+            _require_marker(result, decision_relative, decision, f"id: {field_id}")
+        for field_id in sorted(decision_ids - REQUIRED_DECISION_FIELDS):
+            result.error(
+                "unexpected_field_id",
+                decision_relative,
+                f"Unexpected Decision field id: {field_id}",
+            )
+        for marker in (
+            "DECISION: A",
+            "DECISION: B",
+            "DECISION: C",
+            "only wishsoul can approve",
+        ):
+            _require_marker(result, decision_relative, decision, marker)
+
+    specialized_markers = {
+        "change-request.yml": (
+            "label: Changed Requirement IDs",
+            "label: Impacted Baseline",
+        ),
+        "security-review.yml": (
+            "label: Permission impact",
+            "label: Data impact",
+            "label: Scan scope impact",
+            "label: Dependency impact",
+            "label: Release impact",
+        ),
+    }
+    for filename, markers in specialized_markers.items():
+        relative = f".github/ISSUE_TEMPLATE/{filename}"
+        if (text := texts.get(relative)) is not None:
+            for marker in markers:
+                _require_marker(result, relative, text, marker)
+
+    if (agents := texts.get("AGENTS.md")) is not None:
+        for heading in REQUIRED_AGENT_HEADINGS:
+            _require_marker(result, "AGENTS.md", agents, f"## {heading}")
+        for marker in REQUIRED_AGENT_MARKERS:
+            _require_marker(result, "AGENTS.md", agents, marker)
+
+    pr_relative = ".github/PULL_REQUEST_TEMPLATE.md"
+    if (pr_template := texts.get(pr_relative)) is not None:
+        if not pr_template.startswith("Closes #"):
+            _require_marker(result, pr_relative, "", "Closes #")
+        for heading in REQUIRED_PR_HEADINGS:
+            _require_marker(result, pr_relative, pr_template, f"## {heading}")
+        for marker in ("Baseline:", "Requirements:", "Risk:", "Human gate:"):
+            _require_marker(result, pr_relative, pr_template, marker)
+
+    if (codeowners := texts.get(".github/CODEOWNERS")) is not None:
+        lines = {
+            line.strip()
+            for line in codeowners.splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        }
+        for line in sorted(REQUIRED_CODEOWNER_LINES - lines):
+            _require_marker(result, ".github/CODEOWNERS", codeowners, line)
+        for line in sorted(lines - REQUIRED_CODEOWNER_LINES):
+            result.error(
+                "unexpected_marker",
+                ".github/CODEOWNERS",
+                f"Unexpected CODEOWNERS entry: {line}",
+            )
+
+    return result
+
+
 def validate_repository(root: Path) -> ValidationResult:
     result = ValidationResult()
+
+    template_result = validate_template_contracts(root)
+    result.errors.extend(template_result.errors)
+    result.warnings.extend(template_result.warnings)
 
     for relative in REQUIRED_PATHS:
         if not (root / relative).is_file():
