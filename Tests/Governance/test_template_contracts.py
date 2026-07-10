@@ -135,6 +135,48 @@ REQUIRED_AGENT_MARKERS = {
     "<!-- codebase-memory-mcp:end -->",
 }
 
+REQUIRED_PROMPT_HEADINGS = {
+    "Inputs",
+    "Preflight",
+    "Allowed actions",
+    "Forbidden actions",
+    "Validation",
+    "Escalation",
+    "Output",
+}
+
+PROMPT_MARKERS = {
+    "issue-implementation.md": (
+        "<ISSUE-URL>",
+        "Allowed Paths",
+        "Decision Issue",
+        "Draft PR",
+    ),
+    "pull-request-review.md": (
+        "P0",
+        "P1",
+        "Product Baseline",
+        "public IP scanning",
+    ),
+    "ci-repair.md": (
+        "<PR-URL>",
+        "third",
+        "human:debug-required",
+        "Do not delete",
+    ),
+    "spec-impact-review.md": (
+        "Requirement ID",
+        "Needs Revalidation",
+        "do not decide",
+    ),
+    "release-review.md": (
+        "<VERSION>",
+        "Go / No-Go",
+        "No-Go",
+        "do not release",
+    ),
+}
+
 CODEOWNER_LINES = {
     "* @wishsoul",
     "/docs/product/** @wishsoul",
@@ -265,6 +307,20 @@ class TemplateContractTests(unittest.TestCase):
         for marker in REQUIRED_AGENT_MARKERS:
             self.assertIn(marker, text)
 
+    def test_codex_prompts_have_bounded_protocols(self) -> None:
+        directory = ROOT / ".github/codex/prompts"
+        for filename, markers in PROMPT_MARKERS.items():
+            with self.subTest(prompt=filename):
+                path = directory / filename
+                self.assertTrue(path.is_file(), str(path))
+                text = repository_validator._active_markdown_text(
+                    path.read_text(encoding="utf-8")
+                )
+                headings = set(re.findall(r"(?m)^##\s+(.+?)\s*$", text))
+                self.assertTrue(REQUIRED_PROMPT_HEADINGS <= headings)
+                for marker in markers:
+                    self.assertIn(marker, text)
+
     def test_pr_template_preserves_canonical_headings_and_metadata_labels(self) -> None:
         path = ROOT / ".github/PULL_REQUEST_TEMPLATE.md"
         self.assertTrue(path.is_file(), str(path))
@@ -312,6 +368,64 @@ class TemplateContractTests(unittest.TestCase):
         self.assertEqual(len(missing), 1, result.to_dict())
         self.assertEqual(missing[0].field, ".github/PULL_REQUEST_TEMPLATE.md")
         self.assertEqual(missing[0].message, "Required marker is missing: ## Limitations")
+
+    def test_repository_validator_rejects_missing_prompt_marker(self) -> None:
+        relative = ".github/codex/prompts/issue-implementation.md"
+        result = self._validate_mutation(
+            relative,
+            lambda text: text.replace("Decision Issue", "Decision request"),
+        )
+        self._assert_rejected(result, "missing_marker", relative)
+
+    def test_repository_validator_rejects_missing_prompt_heading(self) -> None:
+        relative = ".github/codex/prompts/release-review.md"
+        result = self._validate_mutation(
+            relative,
+            lambda text: text.replace("## Escalation", "Escalation", 1),
+        )
+        self._assert_rejected(result, "missing_marker", relative)
+
+    def test_repository_validator_rejects_unknown_prompt(self) -> None:
+        relative = ".github/codex/prompts/unexpected.md"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shutil.copytree(ROOT / ".github", root / ".github")
+            shutil.copy2(ROOT / "AGENTS.md", root / "AGENTS.md")
+            (root / relative).write_text("# Unexpected prompt\n", encoding="utf-8")
+
+            result = repository_validator.validate_template_contracts(root)
+
+        self._assert_rejected(result, "unexpected_path", relative)
+
+    def test_prompt_heading_comment_cannot_satisfy_contract(self) -> None:
+        relative = ".github/codex/prompts/release-review.md"
+        result = self._validate_mutation(
+            relative,
+            lambda text: text.replace(
+                "## Escalation", "<!-- ## Escalation -->", 1
+            ),
+        )
+        self._assert_rejected(result, "missing_marker", relative)
+
+    def test_prompt_marker_comment_cannot_satisfy_contract(self) -> None:
+        relative = ".github/codex/prompts/release-review.md"
+        result = self._validate_mutation(
+            relative,
+            lambda text: text.replace(
+                "**do not release**", "<!-- do not release -->", 1
+            ),
+        )
+        self._assert_rejected(result, "missing_marker", relative)
+
+    def test_prompt_heading_fence_cannot_satisfy_contract(self) -> None:
+        relative = ".github/codex/prompts/release-review.md"
+        result = self._validate_mutation(
+            relative,
+            lambda text: text.replace(
+                "## Escalation", "```\n## Escalation\n```", 1
+            ),
+        )
+        self._assert_rejected(result, "missing_marker", relative)
 
     def test_malformed_yaml_cannot_pass_using_visible_markers(self) -> None:
         relative = ".github/ISSUE_TEMPLATE/feature.yml"

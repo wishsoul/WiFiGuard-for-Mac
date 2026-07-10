@@ -82,6 +82,9 @@ PRD_REQUIREMENT_HEADING_RE = re.compile(
     r"\s+([^\r\n]+)$"
 )
 
+MARKDOWN_FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
+PROMPT_HEADING_RE = re.compile(r"(?m)^##[ \t]+(.+?)[ \t]*$")
+
 TEMPLATE_FORM_FILES = frozenset(
     (
         "feature.yml",
@@ -234,6 +237,48 @@ REQUIRED_AGENT_MARKERS = (
     "5. `get_architecture`",
     "<!-- codebase-memory-mcp:end -->",
 )
+
+REQUIRED_PROMPT_HEADINGS = (
+    "Inputs",
+    "Preflight",
+    "Allowed actions",
+    "Forbidden actions",
+    "Validation",
+    "Escalation",
+    "Output",
+)
+
+PROMPT_MARKERS = {
+    "issue-implementation.md": (
+        "<ISSUE-URL>",
+        "Allowed Paths",
+        "Decision Issue",
+        "Draft PR",
+    ),
+    "pull-request-review.md": (
+        "P0",
+        "P1",
+        "Product Baseline",
+        "public IP scanning",
+    ),
+    "ci-repair.md": (
+        "<PR-URL>",
+        "third",
+        "human:debug-required",
+        "Do not delete",
+    ),
+    "spec-impact-review.md": (
+        "Requirement ID",
+        "Needs Revalidation",
+        "do not decide",
+    ),
+    "release-review.md": (
+        "<VERSION>",
+        "Go / No-Go",
+        "No-Go",
+        "do not release",
+    ),
+}
 
 REQUIRED_PR_HEADINGS = (
     "Linked issue",
@@ -394,6 +439,39 @@ def _require_marker(
         result.error(
             "missing_marker", relative, f"Required marker is missing: {marker}"
         )
+
+
+def _active_markdown_text(text: str) -> str:
+    without_comments: list[str] = []
+    cursor = 0
+    while True:
+        start = text.find("<!--", cursor)
+        if start < 0:
+            without_comments.append(text[cursor:])
+            break
+        without_comments.append(text[cursor:start])
+        end = text.find("-->", start + 4)
+        if end < 0:
+            break
+        cursor = end + 3
+
+    active_lines: list[str] = []
+    fence_character: str | None = None
+    fence_length = 0
+    for line in "".join(without_comments).splitlines():
+        match = MARKDOWN_FENCE_RE.match(line)
+        if match is not None:
+            fence = match.group(1)
+            if fence_character is None:
+                fence_character = fence[0]
+                fence_length = len(fence)
+            elif fence[0] == fence_character and len(fence) >= fence_length:
+                fence_character = None
+                fence_length = 0
+            continue
+        if fence_character is None:
+            active_lines.append(line)
+    return "\n".join(active_lines)
 
 
 def _parse_template_yaml(
@@ -603,12 +681,36 @@ def validate_template_contracts(root: Path) -> ValidationResult:
         relative = f".github/ISSUE_TEMPLATE/{filename}"
         result.error("unexpected_path", relative, f"Unexpected Issue Form: {relative}")
 
+    prompt_directory = root / ".github/codex/prompts"
+    try:
+        actual_prompts = (
+            {path.name for path in prompt_directory.iterdir()}
+            if prompt_directory.is_dir()
+            else set()
+        )
+    except OSError as error:
+        actual_prompts = set()
+        result.error(
+            "unreadable_path",
+            ".github/codex/prompts",
+            str(error),
+        )
+    for filename in sorted(actual_prompts - set(PROMPT_MARKERS)):
+        relative = f".github/codex/prompts/{filename}"
+        result.error(
+            "unexpected_path", relative, f"Unexpected Codex prompt: {relative}"
+        )
+
     paths = (
         "AGENTS.md",
         ".github/ISSUE_TEMPLATE/config.yml",
         *(f".github/ISSUE_TEMPLATE/{name}" for name in sorted(TEMPLATE_FORM_FILES)),
         ".github/PULL_REQUEST_TEMPLATE.md",
         ".github/CODEOWNERS",
+        *(
+            f".github/codex/prompts/{name}"
+            for name in sorted(PROMPT_MARKERS)
+        ),
     )
     texts = {
         relative: text
@@ -657,6 +759,17 @@ def validate_template_contracts(root: Path) -> ValidationResult:
             _require_marker(result, "AGENTS.md", agents, f"## {heading}")
         for marker in REQUIRED_AGENT_MARKERS:
             _require_marker(result, "AGENTS.md", agents, marker)
+
+    for filename, markers in PROMPT_MARKERS.items():
+        relative = f".github/codex/prompts/{filename}"
+        if (prompt := texts.get(relative)) is not None:
+            active_prompt = _active_markdown_text(prompt)
+            headings = set(PROMPT_HEADING_RE.findall(active_prompt))
+            for heading in REQUIRED_PROMPT_HEADINGS:
+                if heading not in headings:
+                    _require_marker(result, relative, "", f"## {heading}")
+            for marker in markers:
+                _require_marker(result, relative, active_prompt, marker)
 
     pr_relative = ".github/PULL_REQUEST_TEMPLATE.md"
     if (pr_template := texts.get(pr_relative)) is not None:
