@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-import re
 import shutil
 import subprocess
 
@@ -49,15 +48,107 @@ SECURITY_BOUNDARY_PHRASES = (
     "data upload",
 )
 
+REQUIREMENT_REGISTRY_KEYS = frozenset(("schema_version", "requirements"))
+REQUIREMENT_ITEM_KEYS = frozenset(("id", "title", "status", "source"))
+REQUIREMENT_STATUSES = frozenset(("Active", "Deprecated", "Superseded"))
+REQUIREMENT_SOURCE = "docs/product/PRD.md"
+
+RUBY_PARSE_YAML_AS_JSON = (
+    "path = ARGV.fetch(0); "
+    "data = YAML.safe_load(File.read(path), permitted_classes: [], "
+    "permitted_symbols: [], aliases: false, filename: path); "
+    "STDOUT.write(JSON.generate(data))"
+)
+
 
 def load_registered_requirement_ids(path: Path) -> set[str]:
-    ids = re.findall(
-        r"(?m)^\s*-?\s*id:\s*((?:FR|NFR)-(?:[A-Z][A-Z0-9]*-)*\d{3})\s*$",
-        path.read_text(encoding="utf-8"),
-    )
-    if len(ids) != len(set(ids)):
-        raise ValueError("duplicate requirement id")
-    return set(ids)
+    ruby = shutil.which("ruby")
+    if ruby is None:
+        raise ValueError("Ruby Psych is required for requirements YAML parsing")
+
+    try:
+        completed = subprocess.run(
+            [
+                ruby,
+                "-ryaml",
+                "-rjson",
+                "-e",
+                RUBY_PARSE_YAML_AS_JSON,
+                str(path),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError as error:
+        raise ValueError(f"Ruby Psych failed: {error}") from error
+
+    if completed.returncode != 0:
+        detail = completed.stderr.strip() or f"exit status {completed.returncode}"
+        raise ValueError(f"invalid requirements YAML: {detail}")
+
+    try:
+        registry = json.loads(completed.stdout)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"invalid Ruby Psych output: {error}") from error
+
+    if not isinstance(registry, dict):
+        raise ValueError("requirement registry must be an object")
+
+    registry_keys = set(registry)
+    if registry_keys != REQUIREMENT_REGISTRY_KEYS:
+        missing = sorted(REQUIREMENT_REGISTRY_KEYS - registry_keys)
+        unknown = sorted(registry_keys - REQUIREMENT_REGISTRY_KEYS)
+        raise ValueError(
+            f"invalid requirement registry keys; missing={missing}, unknown={unknown}"
+        )
+
+    schema_version = registry["schema_version"]
+    if type(schema_version) is not int or schema_version != 1:
+        raise ValueError("requirement registry schema_version must be 1")
+
+    requirements = registry["requirements"]
+    if not isinstance(requirements, list):
+        raise ValueError("requirement registry requirements must be a list")
+
+    ids: set[str] = set()
+    for index, item in enumerate(requirements):
+        if not isinstance(item, dict):
+            raise ValueError(f"requirement at index {index} must be an object")
+
+        item_keys = set(item)
+        if item_keys != REQUIREMENT_ITEM_KEYS:
+            missing = sorted(REQUIREMENT_ITEM_KEYS - item_keys)
+            unknown = sorted(item_keys - REQUIREMENT_ITEM_KEYS)
+            raise ValueError(
+                f"invalid requirement keys at index {index}; "
+                f"missing={missing}, unknown={unknown}"
+            )
+
+        requirement_id = item["id"]
+        if not isinstance(requirement_id, str) or REQUIREMENT_ID_RE.fullmatch(
+            requirement_id
+        ) is None:
+            raise ValueError(f"invalid requirement id at index {index}")
+        if requirement_id in ids:
+            raise ValueError(f"duplicate requirement id: {requirement_id}")
+
+        title = item["title"]
+        if not isinstance(title, str) or not title.strip():
+            raise ValueError(f"requirement title at index {index} must be non-empty")
+
+        status = item["status"]
+        if not isinstance(status, str) or status not in REQUIREMENT_STATUSES:
+            raise ValueError(f"invalid requirement status at index {index}")
+
+        if item["source"] != REQUIREMENT_SOURCE:
+            raise ValueError(
+                f"requirement source at index {index} must be {REQUIREMENT_SOURCE}"
+            )
+
+        ids.add(requirement_id)
+
+    return ids
 
 
 def validate_repository(root: Path) -> ValidationResult:
@@ -132,12 +223,24 @@ def validate_repository(root: Path) -> ValidationResult:
         )
     else:
         for path in sorted((root / ".github").rglob("*.yml")):
-            completed = subprocess.run(
-                [ruby, "-ryaml", "-e", "YAML.parse_file(ARGV.fetch(0))", str(path)],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+            try:
+                completed = subprocess.run(
+                    [
+                        ruby,
+                        "-ryaml",
+                        "-e",
+                        "YAML.parse_file(ARGV.fetch(0))",
+                        str(path),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+            except OSError as error:
+                result.error(
+                    "yaml_parser_failure", str(path.relative_to(root)), str(error)
+                )
+                continue
             if completed.returncode != 0:
                 result.error(
                     "invalid_yaml",

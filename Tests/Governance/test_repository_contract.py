@@ -4,10 +4,12 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from scripts.governance.validate_repository import (
     load_registered_requirement_ids,
@@ -90,6 +92,11 @@ PROHIBITED_CAPABILITY_GROUPS = (
 
 
 class RepositoryContractTests(unittest.TestCase):
+    def _copy_contract_root(self, directory: str) -> Path:
+        root = Path(directory)
+        shutil.copytree(ROOT / "docs", root / "docs")
+        return root
+
     def test_canonical_source_documents_exist(self) -> None:
         for path in CANONICAL_DOCUMENT_HASHES:
             self.assertTrue((ROOT / path).is_file(), path)
@@ -134,11 +141,81 @@ class RepositoryContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "requirements.yaml"
             path.write_text(
-                "requirements:\n  - id: FR-001\n  - id: FR-001\n",
+                "schema_version: 1\n"
+                "requirements:\n"
+                "  - id: FR-001\n"
+                "    title: First\n"
+                "    status: Active\n"
+                "    source: docs/product/PRD.md\n"
+                "  - id: FR-001\n"
+                "    title: Duplicate\n"
+                "    status: Active\n"
+                "    source: docs/product/PRD.md\n",
                 encoding="utf-8",
             )
             with self.assertRaisesRegex(ValueError, "duplicate requirement id"):
                 load_registered_requirement_ids(path)
+
+    def test_repository_validator_rejects_invalid_registry_contracts(self) -> None:
+        canonical = (ROOT / "docs/product/requirements.yaml").read_text()
+        invalid_registries = {
+            "malformed YAML": "schema_version: 1\nrequirements: [\n",
+            "unknown top-level key": canonical + "unknown: true\n",
+            "unknown requirement item key": canonical.replace(
+                "    source: docs/product/PRD.md\n",
+                "    unknown: true\n    source: docs/product/PRD.md\n",
+                1,
+            ),
+            "wrong schema version": canonical.replace(
+                "schema_version: 1", "schema_version: 2", 1
+            ),
+            "missing title": canonical.replace("    title: 首次启动介绍\n", "", 1),
+            "empty title": canonical.replace(
+                "    title: 首次启动介绍", '    title: ""', 1
+            ),
+            "invalid status": canonical.replace(
+                "    status: Active", "    status: Pending", 1
+            ),
+            "wrong source": canonical.replace(
+                "    source: docs/product/PRD.md",
+                "    source: docs/product/other.md",
+                1,
+            ),
+            "missing source": canonical.replace(
+                "    source: docs/product/PRD.md\n", "", 1
+            ),
+        }
+
+        for name, registry in invalid_registries.items():
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as directory:
+                root = self._copy_contract_root(directory)
+                (root / "docs/product/requirements.yaml").write_text(registry)
+
+                result = validate_repository(root)
+
+                self.assertFalse(result.ok, name)
+                self.assertIn(
+                    "invalid_registry",
+                    {error.code for error in result.errors},
+                    result.to_dict(),
+                )
+
+    def test_repository_validator_reports_missing_yaml_parser(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._copy_contract_root(directory)
+            with patch(
+                "scripts.governance.validate_repository.shutil.which",
+                return_value=None,
+            ):
+                result = validate_repository(root)
+
+        self.assertFalse(result.ok)
+        self.assertIn(
+            "invalid_registry", {error.code for error in result.errors}
+        )
+        self.assertIn(
+            "yaml_parser_missing", {error.code for error in result.errors}
+        )
 
     def test_json_schemas_are_readable(self) -> None:
         for relative in (
