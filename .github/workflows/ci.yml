@@ -1,0 +1,41 @@
+name: Governance CI
+
+"on":
+  pull_request: {}
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  governance-tests:
+    name: governance-tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out governance code
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Compile governance Python
+        env:
+          PYTHONPYCACHEPREFIX: ${{ runner.temp }}/pycache
+        run: python3 -m compileall scripts Tests
+
+      - name: Run Governance tests
+        env:
+          PYTHONPYCACHEPREFIX: ${{ runner.temp }}/pycache
+        run: python3 -m unittest discover -s Tests/Governance -p 'test_*.py' -v
+
+      - name: Validate repository contracts
+        env:
+          PYTHONPYCACHEPREFIX: ${{ runner.temp }}/pycache
+        run: python3 scripts/governance/validate_repository.py --root .
+
+      - name: Check the diff
+        run: git diff --check

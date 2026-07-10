@@ -1,0 +1,10 @@
+schema_version: 1
+requirements:
+  - id: FR-001
+    title: Fixture functional requirement
+    status: Active
+    source: docs/product/PRD.md
+  - id: NFR-SEC-004
+    title: Fixture security requirement
+    status: Active
+    source: docs/product/PRD.md

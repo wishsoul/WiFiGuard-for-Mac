@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://wifiguard.local/schemas/adr.schema.json",
+  "title": "WiFiGuard Architecture Decision Record metadata",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "status",
+    "decision_issue",
+    "decided_by",
+    "decided_at",
+    "decision",
+    "consequences",
+    "baseline_impact",
+    "security_impact"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^ADR-[0-9]{4}$"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "Proposed",
+        "Accepted",
+        "Deprecated",
+        "Superseded"
+      ]
+    },
+    "decision_issue": {
+      "type": "string",
+      "minLength": 1
+    },
+    "decided_by": {
+      "type": "string",
+      "minLength": 1
+    },
+    "decided_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "decision": {
+      "type": "string",
+      "minLength": 1
+    },
+    "consequences": {
+      "type": "string",
+      "minLength": 1
+    },
+    "baseline_impact": {
+      "type": "string",
+      "minLength": 1
+    },
+    "security_impact": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

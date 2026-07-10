@@ -1,0 +1,178 @@
+name: Decision gate
+
+"on":
+  issues:
+    types: [labeled]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+
+jobs:
+  notify-product-owner:
+    if: github.event_name == 'issues' && github.event.label.name == 'decision:required'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate configured product owner
+        env:
+          PRODUCT_OWNER_LOGIN: ${{ vars.PRODUCT_OWNER_LOGIN }}
+        run: |
+          if [[ "${PRODUCT_OWNER_LOGIN}" != "wishsoul" ]]; then
+            echo "PRODUCT_OWNER_LOGIN must equal wishsoul" >&2
+            exit 1
+          fi
+
+      - name: Assign and notify the owner once
+        uses: actions/github-script@v7
+        env:
+          PRODUCT_OWNER_LOGIN: ${{ vars.PRODUCT_OWNER_LOGIN }}
+        with:
+          script: |
+            const marker = '<!-- wifiguard-decision-required -->';
+            const owner = process.env.PRODUCT_OWNER_LOGIN;
+            await github.rest.issues.addAssignees({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              assignees: [owner],
+            });
+            const comments = await github.paginate(
+              github.rest.issues.listComments,
+              {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                per_page: 100,
+              },
+            );
+            if (comments.some((comment) => comment.body?.includes(marker))) {
+              return;
+            }
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: `${marker}\n@${owner}, an owner Decision is required. Reply with exactly DECISION: A, DECISION: B, or DECISION: C.`,
+            });
+
+  approve-decision:
+    if: github.event_name == 'issue_comment' && github.event.issue.pull_request == null && startsWith(github.event.comment.body, 'DECISION:')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out trusted governance code
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Validate decision authority
+        env:
+          PRODUCT_OWNER_LOGIN: ${{ vars.PRODUCT_OWNER_LOGIN }}
+          COMMENT_AUTHOR: ${{ github.event.comment.user.login }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+        run: |
+          if [[ "${PRODUCT_OWNER_LOGIN}" != "wishsoul" ]]; then
+            echo "PRODUCT_OWNER_LOGIN must equal wishsoul" >&2
+            exit 1
+          fi
+          if [[ "${COMMENT_AUTHOR}" != "${PRODUCT_OWNER_LOGIN}" ]]; then
+            echo "Only PRODUCT_OWNER_LOGIN may approve a Decision" >&2
+            exit 1
+          fi
+          if [[ "${COMMENT_BODY}" != DECISION:* ]]; then
+            echo "Decision comment must start with DECISION:" >&2
+            exit 1
+          fi
+
+      - name: Prepare Decision JSON inputs
+        env:
+          EVENT_PATH: ${{ github.event_path }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/adr"
+          python3 - "${EVENT_PATH}" "${RUNNER_TEMP}" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+
+          event = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          output = Path(sys.argv[2])
+          (output / "decision-issue.json").write_text(
+              json.dumps(event["issue"]), encoding="utf-8"
+          )
+          (output / "decision-comment.json").write_text(
+              json.dumps(event["comment"]), encoding="utf-8"
+          )
+          PY
+
+      - name: Generate ADR candidate
+        env:
+          PRODUCT_OWNER_LOGIN: ${{ vars.PRODUCT_OWNER_LOGIN }}
+        run: |
+          python3 scripts/governance/create_adr.py \
+            --issue-json "${RUNNER_TEMP}/decision-issue.json" \
+            --comment-json "${RUNNER_TEMP}/decision-comment.json" \
+            --expected-owner "${PRODUCT_OWNER_LOGIN}" \
+            --output-dir "${RUNNER_TEMP}/adr"
+
+      - name: Upload ADR candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: adr-candidate-issue-${{ github.event.issue.number }}
+          path: ${{ runner.temp }}/adr
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Record approval without writing repository content
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const marker = '<!-- wifiguard-decision-approved -->';
+            await github.rest.issues.addLabels({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              labels: ['decision:approved'],
+            });
+            try {
+              await github.rest.issues.removeLabel({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                name: 'decision:required',
+              });
+            } catch (error) {
+              if (error.status !== 404) throw error;
+            }
+            const body = [
+              marker,
+              'The owner Decision was accepted and an ADR candidate artifact was generated.',
+              '',
+              'An independent ADR pull request with human review is required. This workflow does not commit or approve repository content.',
+            ].join('\n');
+            const comments = await github.paginate(
+              github.rest.issues.listComments,
+              {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                per_page: 100,
+              },
+            );
+            const existing = comments.find((comment) => comment.body?.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }

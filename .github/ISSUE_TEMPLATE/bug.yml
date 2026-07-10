@@ -1,0 +1,103 @@
+name: Bug
+description: Report reproducible behavior that violates an approved contract.
+title: "[Bug] "
+labels: []
+body:
+  - type: textarea
+    id: objective
+    attributes: {label: Objective, description: State the expected corrected behavior.}
+    validations:
+      required: true
+  - type: input
+    id: baseline
+    attributes: {label: Product baseline, description: "Enter one Baseline: value."}
+    validations:
+      required: true
+  - type: input
+    id: requirements
+    attributes: {label: Requirements, description: "Enter Requirements: followed by registered IDs."}
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes: {label: Context, description: Include reproduction steps and actual versus expected behavior.}
+    validations:
+      required: true
+  - type: textarea
+    id: in_scope
+    attributes: {label: In scope, description: List the defect paths and behavior explicitly authorized.}
+    validations:
+      required: true
+  - type: textarea
+    id: out_of_scope
+    attributes: {label: Out of scope, description: List adjacent cleanup or redesign that is not authorized.}
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes: {label: Acceptance criteria, description: Use Markdown checkboxes including the regression outcome.}
+    validations:
+      required: true
+  - type: textarea
+    id: tests
+    attributes: {label: Test requirements, description: Require a failing reproduction before the fix and passing regression evidence after it.}
+    validations:
+      required: true
+  - type: textarea
+    id: allowed_paths
+    attributes: {label: Allowed paths, description: List repository-relative paths that may change.}
+    validations:
+      required: true
+  - type: textarea
+    id: forbidden_paths
+    attributes: {label: Forbidden paths, description: List repository-relative paths that must not change.}
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes: {label: Dependencies, description: "Use Blocked by: None or list blocking Issue numbers."}
+    validations:
+      required: true
+  - type: dropdown
+    id: risk
+    attributes:
+      label: Risk
+      options:
+        - Low
+        - Medium
+        - High
+        - Critical
+    validations:
+      required: true
+  - type: dropdown
+    id: human_gate
+    attributes:
+      label: Human gate
+      options:
+        - None
+        - Product
+        - UX
+        - Security
+        - Architecture
+        - Release
+    validations:
+      required: true
+  - type: textarea
+    id: completion_evidence
+    attributes: {label: Completion evidence, description: Define the commands and artifacts that prove the regression is fixed.}
+    validations:
+      required: true
+  - type: checkboxes
+    id: authorization_confirmation
+    attributes:
+      label: Authorization confirmation
+      options:
+        - label: I confirm this work and any affected permissions are authorized.
+          required: true
+  - type: checkboxes
+    id: scope_confirmation
+    attributes:
+      label: Scope confirmation
+      options:
+        - label: I confirm the work must stay inside In scope and Allowed paths.
+          required: true

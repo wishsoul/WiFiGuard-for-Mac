@@ -1,0 +1,161 @@
+name: Specification impact
+
+"on":
+  pull_request:
+    types: [opened, reopened, synchronize]
+    paths:
+      - docs/product/**
+      - docs/ux/**
+      - docs/architecture/**
+      - docs/adr/**
+      - docs/baselines/**
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  detect-specification-impact:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out trusted governance code
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha }}
+
+      - name: Determine trusted governance mode
+        id: governance-mode
+        shell: bash
+        run: |
+          if [[ -f scripts/governance/detect_spec_impact.py ]]; then
+            echo "mode=active" >> "${GITHUB_OUTPUT}"
+          elif [[ ! -f .github/workflows/spec-impact.yml ]]; then
+            echo "mode=bootstrap" >> "${GITHUB_OUTPUT}"
+          else
+            echo "Trusted specification-impact workflow exists but its validator is missing." >&2
+            exit 1
+          fi
+
+      - name: Fetch the pull request merge ref
+        if: steps.governance-mode.outputs.mode == 'active'
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: git fetch --no-tags origin "refs/pull/${PR_NUMBER}/merge"
+
+      - name: Detect Requirement impact
+        if: steps.governance-mode.outputs.mode == 'active'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 scripts/governance/detect_spec_impact.py \
+            --base "${BASE_SHA}" \
+            --head "${HEAD_SHA}" \
+            --format json > "${RUNNER_TEMP}/spec-impact.json"
+
+      - name: Report impact and revalidate references
+        if: steps.governance-mode.outputs.mode == 'active'
+        uses: actions/github-script@v7
+        env:
+          IMPACT_PATH: ${{ runner.temp }}/spec-impact.json
+          SAME_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- wifiguard-spec-impact -->';
+            const label = 'spec:revalidation-required';
+            const impact = JSON.parse(fs.readFileSync(process.env.IMPACT_PATH, 'utf8'));
+            if (!Array.isArray(impact.changes) || typeof impact.requires_full_revalidation !== 'boolean') {
+              throw new Error('Invalid specification impact report');
+            }
+            const requirementIds = [
+              ...new Set(
+                impact.changes
+                  .map((change) => change.requirement_id)
+                  .filter((value) => typeof value === 'string'),
+              ),
+            ].sort();
+            await core.summary
+              .addHeading('Specification impact')
+              .addRaw(`Full revalidation: ${impact.requires_full_revalidation}\n`)
+              .addRaw(`Requirement IDs: ${requirementIds.join(', ') || 'none'}\n`)
+              .write();
+
+            if (process.env.SAME_REPOSITORY !== 'true') {
+              core.notice('External-fork specification impact is report-only.');
+              return;
+            }
+
+            async function addLabel(issueNumber) {
+              await github.rest.issues.addLabels({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issueNumber,
+                labels: [label],
+              });
+            }
+
+            if (impact.requires_full_revalidation) {
+              await addLabel(context.issue.number);
+              const body = [
+                marker,
+                'Full specification revalidation is required.',
+                '',
+                'The changed specification text cannot be attributed only to explicit Requirement IDs. Product-owner triage must determine the impacted work; this workflow will not guess IDs.',
+              ].join('\n');
+              const comments = await github.paginate(
+                github.rest.issues.listComments,
+                {
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: context.issue.number,
+                  per_page: 100,
+                },
+              );
+              const existing = comments.find((comment) => comment.body?.includes(marker));
+              if (existing) {
+                await github.rest.issues.updateComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  comment_id: existing.id,
+                  body,
+                });
+              } else {
+                await github.rest.issues.createComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: context.issue.number,
+                  body,
+                });
+              }
+              return;
+            }
+
+            for (const requirementId of requirementIds) {
+              const references = await github.paginate(
+                github.rest.search.issuesAndPullRequests,
+                {
+                  q: `repo:${context.repo.owner}/${context.repo.repo} is:open "${requirementId}"`,
+                  per_page: 100,
+                },
+              );
+              const reference = new RegExp(`(^|[^A-Z0-9-])${requirementId}([^A-Z0-9-]|$)`);
+              for (const item of references) {
+                const searchable = `${item.title || ''}\n${item.body || ''}`;
+                if (reference.test(searchable)) {
+                  await addLabel(item.number);
+                }
+              }
+            }
+
+      - name: Report bootstrap limitation
+        if: steps.governance-mode.outputs.mode == 'bootstrap'
+        run: |
+          {
+            echo '## Specification impact'
+            echo
+            echo 'Bootstrap: the trusted base predates this workflow, so specification impact detection is unavailable for this event.'
+          } >> "${GITHUB_STEP_SUMMARY}"

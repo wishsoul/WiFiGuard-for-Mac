@@ -1,0 +1,12 @@
+* @wishsoul
+/docs/product/** @wishsoul
+/docs/baselines/** @wishsoul
+/docs/adr/** @wishsoul
+/docs/ux/** @wishsoul
+/docs/architecture/security-boundaries.md @wishsoul
+/Packages/ScanPolicy/** @wishsoul
+/Packages/SecurityFoundation/** @wishsoul
+/Helpers/** @wishsoul
+/.github/** @wishsoul
+/AGENTS.md @wishsoul
+/Package.swift @wishsoul

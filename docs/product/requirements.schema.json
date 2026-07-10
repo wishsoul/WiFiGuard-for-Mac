@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://wifiguard.local/schemas/requirements.schema.json",
+  "title": "WiFiGuard Requirement Registry",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "requirements"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "requirements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "title",
+          "status",
+          "source"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^(?:FR|NFR)-(?:[A-Z][A-Z0-9]*-)*[0-9]{3}$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "Active",
+              "Deprecated",
+              "Superseded"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "const": "docs/product/PRD.md"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,162 @@
+schema_version: 1
+requirements:
+  - id: FR-001
+    title: 首次启动介绍
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-002
+    title: 权限检查
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-003
+    title: 授权承诺
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-010
+    title: WiFi 基础信息
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-011
+    title: 网络类型判断
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-012
+    title: 网络身份记录
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-020
+    title: WiFi 安全协议检测
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-021
+    title: 本机共享服务检查
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-022
+    title: 防护状态检查
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-023
+    title: Captive Portal 检查
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-024
+    title: 网络异常迹象
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-030
+    title: 扫描范围确认
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-031
+    title: 设备发现
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-032
+    title: 设备识别
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-033
+    title: 常见端口检测
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-034
+    title: 服务识别
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-035
+    title: 路由器检查
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-036
+    title: 陌生设备识别
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-040
+    title: 本机监听服务
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-041
+    title: macOS 共享配置
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-042
+    title: 一键跳转修复
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-050
+    title: 服务标准化
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-051
+    title: CVE 数据查询
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-052
+    title: CVE 匹配
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-053
+    title: CVE 结果置信度
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-060
+    title: Finding 分类
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-061
+    title: 严重等级
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-062
+    title: 风险详情
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-063
+    title: 风险评分
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-064
+    title: 网络安全分数
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-070
+    title: 修复内容
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-071
+    title: 修复分类
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-072
+    title: 路由器品牌模板
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-073
+    title: 修复复测
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-080
+    title: 知识解释
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-081
+    title: 检测过程展示
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-082
+    title: 原始证据
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-090
+    title: 扫描历史
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-091
+    title: 差异对比
+    status: Active
+    source: docs/product/PRD.md
+  - id: FR-092
+    title: 报告导出
+    status: Active
+    source: docs/product/PRD.md
