@@ -217,6 +217,39 @@ class RepositoryContractTests(unittest.TestCase):
             "yaml_parser_missing", {error.code for error in result.errors}
         )
 
+    def test_repository_validator_rejects_wrong_nonempty_title(self) -> None:
+        canonical = (ROOT / "docs/product/requirements.yaml").read_text()
+        wrong_title = canonical.replace(
+            "    title: 首次启动介绍", "    title: 错误标题", 1
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._copy_contract_root(directory)
+            (root / "docs/product/requirements.yaml").write_text(wrong_title)
+
+            result = validate_repository(root)
+
+        mismatches = [
+            error for error in result.errors if error.code == "registry_mismatch"
+        ]
+        self.assertFalse(result.ok)
+        self.assertEqual(len(mismatches), 1, result.to_dict())
+        expected = {
+            "extra": [],
+            "missing": [],
+            "title_mismatches": [
+                {
+                    "id": "FR-001",
+                    "prd_title": "首次启动介绍",
+                    "registry_title": "错误标题",
+                }
+            ],
+        }
+        self.assertEqual(
+            mismatches[0].message,
+            "Registry requirements differ from PRD headings: "
+            + json.dumps(expected, ensure_ascii=False, sort_keys=True),
+        )
+
     def test_json_schemas_are_readable(self) -> None:
         for relative in (
             "docs/product/requirements.schema.json",

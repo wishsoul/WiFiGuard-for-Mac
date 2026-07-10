@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
@@ -60,8 +61,14 @@ RUBY_PARSE_YAML_AS_JSON = (
     "STDOUT.write(JSON.generate(data))"
 )
 
+PRD_REQUIREMENT_HEADING_RE = re.compile(
+    r"(?m)^###\s+"
+    r"((?:FR|NFR)-(?:[A-Z][A-Z0-9]*-)*\d{3})"
+    r"\s+([^\r\n]+)$"
+)
 
-def load_registered_requirement_ids(path: Path) -> set[str]:
+
+def _load_registered_requirements(path: Path) -> dict[str, str]:
     ruby = shutil.which("ruby")
     if ruby is None:
         raise ValueError("Ruby Psych is required for requirements YAML parsing")
@@ -111,7 +118,7 @@ def load_registered_requirement_ids(path: Path) -> set[str]:
     if not isinstance(requirements, list):
         raise ValueError("requirement registry requirements must be a list")
 
-    ids: set[str] = set()
+    registered: dict[str, str] = {}
     for index, item in enumerate(requirements):
         if not isinstance(item, dict):
             raise ValueError(f"requirement at index {index} must be an object")
@@ -130,7 +137,7 @@ def load_registered_requirement_ids(path: Path) -> set[str]:
             requirement_id
         ) is None:
             raise ValueError(f"invalid requirement id at index {index}")
-        if requirement_id in ids:
+        if requirement_id in registered:
             raise ValueError(f"duplicate requirement id: {requirement_id}")
 
         title = item["title"]
@@ -146,9 +153,23 @@ def load_registered_requirement_ids(path: Path) -> set[str]:
                 f"requirement source at index {index} must be {REQUIREMENT_SOURCE}"
             )
 
-        ids.add(requirement_id)
+        registered[requirement_id] = title.strip()
 
-    return ids
+    return registered
+
+
+def load_registered_requirement_ids(path: Path) -> set[str]:
+    return set(_load_registered_requirements(path))
+
+
+def _load_prd_requirements(path: Path) -> dict[str, str]:
+    requirements: dict[str, str] = {}
+    text = path.read_text(encoding="utf-8")
+    for requirement_id, title in PRD_REQUIREMENT_HEADING_RE.findall(text):
+        if requirement_id in requirements:
+            raise ValueError(f"duplicate PRD requirement heading: {requirement_id}")
+        requirements[requirement_id] = title.strip()
+    return requirements
 
 
 def validate_repository(root: Path) -> ValidationResult:
@@ -178,19 +199,46 @@ def validate_repository(root: Path) -> ValidationResult:
             )
 
     try:
-        registry_ids = load_registered_requirement_ids(
+        registry_requirements = _load_registered_requirements(
             root / "docs/product/requirements.yaml"
         )
-        prd_ids = set(
-            REQUIREMENT_ID_RE.findall(
-                (root / "docs/product/PRD.md").read_text(encoding="utf-8")
+        prd_requirements = _load_prd_requirements(root / "docs/product/PRD.md")
+        if registry_requirements != prd_requirements:
+            missing_ids = sorted(prd_requirements.keys() - registry_requirements.keys())
+            extra_ids = sorted(registry_requirements.keys() - prd_requirements.keys())
+            common_ids = registry_requirements.keys() & prd_requirements.keys()
+            mismatched_ids = sorted(
+                requirement_id
+                for requirement_id in common_ids
+                if registry_requirements[requirement_id]
+                != prd_requirements[requirement_id]
             )
-        )
-        if registry_ids != prd_ids:
+            details = {
+                "missing": [
+                    {"id": requirement_id, "prd_title": prd_requirements[requirement_id]}
+                    for requirement_id in missing_ids
+                ],
+                "extra": [
+                    {
+                        "id": requirement_id,
+                        "registry_title": registry_requirements[requirement_id],
+                    }
+                    for requirement_id in extra_ids
+                ],
+                "title_mismatches": [
+                    {
+                        "id": requirement_id,
+                        "prd_title": prd_requirements[requirement_id],
+                        "registry_title": registry_requirements[requirement_id],
+                    }
+                    for requirement_id in mismatched_ids
+                ],
+            }
             result.error(
                 "registry_mismatch",
                 "docs/product/requirements.yaml",
-                "Registry IDs must equal PRD IDs",
+                "Registry requirements differ from PRD headings: "
+                + json.dumps(details, ensure_ascii=False, sort_keys=True),
             )
     except (OSError, ValueError) as error:
         result.error(
