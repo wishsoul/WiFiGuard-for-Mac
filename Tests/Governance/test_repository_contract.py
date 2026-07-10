@@ -1,0 +1,280 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from scripts.governance.validate_repository import (
+    load_registered_requirement_ids,
+    validate_repository,
+)
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+EXPECTED_REQUIREMENTS = {
+    "FR-001": "首次启动介绍",
+    "FR-002": "权限检查",
+    "FR-003": "授权承诺",
+    "FR-010": "WiFi 基础信息",
+    "FR-011": "网络类型判断",
+    "FR-012": "网络身份记录",
+    "FR-020": "WiFi 安全协议检测",
+    "FR-021": "本机共享服务检查",
+    "FR-022": "防护状态检查",
+    "FR-023": "Captive Portal 检查",
+    "FR-024": "网络异常迹象",
+    "FR-030": "扫描范围确认",
+    "FR-031": "设备发现",
+    "FR-032": "设备识别",
+    "FR-033": "常见端口检测",
+    "FR-034": "服务识别",
+    "FR-035": "路由器检查",
+    "FR-036": "陌生设备识别",
+    "FR-040": "本机监听服务",
+    "FR-041": "macOS 共享配置",
+    "FR-042": "一键跳转修复",
+    "FR-050": "服务标准化",
+    "FR-051": "CVE 数据查询",
+    "FR-052": "CVE 匹配",
+    "FR-053": "CVE 结果置信度",
+    "FR-060": "Finding 分类",
+    "FR-061": "严重等级",
+    "FR-062": "风险详情",
+    "FR-063": "风险评分",
+    "FR-064": "网络安全分数",
+    "FR-070": "修复内容",
+    "FR-071": "修复分类",
+    "FR-072": "路由器品牌模板",
+    "FR-073": "修复复测",
+    "FR-080": "知识解释",
+    "FR-081": "检测过程展示",
+    "FR-082": "原始证据",
+    "FR-090": "扫描历史",
+    "FR-091": "差异对比",
+    "FR-092": "报告导出",
+}
+
+CANONICAL_DOCUMENT_HASHES = {
+    "docs/product/PRD.md": "4c70bfc09768c524a2f6f0a2782a19b1f2b06550a1944cce1b7ac2f0483c160b",
+    "docs/ux/UX.md": "99814735ac5654991f3f6e40e401d7221cef40a086c717115dc942e427aaedd3",
+    "docs/architecture/architecture.md": "4c18d23a105868a67f2151afd38ce09df3a7ecb1103343347b65be41179bf0e0",
+}
+
+PROHIBITED_CAPABILITY_GROUPS = (
+    "public-IP scanning",
+    "cross-subnet scanning",
+    "active scanning of other clients on public WiFi",
+    "password guessing",
+    "WPS attempts",
+    "WPA handshake capture/cracking",
+    "deauthentication",
+    "ARP spoofing",
+    "DNS spoofing",
+    "Evil Twin",
+    "exploit execution",
+    "default-credential testing",
+    "arbitrary Nmap arguments",
+    "arbitrary shell/rule code execution",
+    "unapproved Helper/daemon/Network Extension/raw socket/packet capture",
+    "unapproved external executable",
+    "unapproved telemetry/data upload/cloud analysis",
+    "storage of others' communication content",
+    "scanning outside the current authorized private network",
+)
+
+
+class RepositoryContractTests(unittest.TestCase):
+    def test_canonical_source_documents_exist(self) -> None:
+        for path in CANONICAL_DOCUMENT_HASHES:
+            self.assertTrue((ROOT / path).is_file(), path)
+
+    def test_canonical_source_documents_preserve_original_bytes(self) -> None:
+        for relative, expected in CANONICAL_DOCUMENT_HASHES.items():
+            actual = hashlib.sha256((ROOT / relative).read_bytes()).hexdigest()
+            self.assertEqual(actual, expected, relative)
+
+    def test_legacy_source_document_paths_are_absent(self) -> None:
+        for path in (
+            "PRD.md",
+            "# WiFiGuard for Mac UX 设计方案.md",
+            "# WiFiGuard for Mac 技术方案.md",
+        ):
+            self.assertFalse((ROOT / path).exists(), path)
+
+    def test_registry_contains_exact_existing_ids(self) -> None:
+        actual = load_registered_requirement_ids(
+            ROOT / "docs/product/requirements.yaml"
+        )
+        self.assertEqual(actual, set(EXPECTED_REQUIREMENTS))
+
+    def test_registry_contains_exact_titles_and_metadata(self) -> None:
+        registry = (ROOT / "docs/product/requirements.yaml").read_text()
+        entries = re.findall(
+            r"(?m)^  - id: (FR-[0-9]{3})\n"
+            r"    title: ([^\n]+)\n"
+            r"    status: ([^\n]+)\n"
+            r"    source: ([^\n]+)$",
+            registry,
+        )
+        self.assertEqual(len(entries), 40)
+        self.assertEqual({item[0]: item[1] for item in entries}, EXPECTED_REQUIREMENTS)
+        self.assertTrue(all(item[2] == "Active" for item in entries))
+        self.assertTrue(
+            all(item[3] == "docs/product/PRD.md" for item in entries)
+        )
+        self.assertNotRegex(registry, r"(?m)^\s*-\s*id:\s*NFR-")
+
+    def test_duplicate_registry_id_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "requirements.yaml"
+            path.write_text(
+                "requirements:\n  - id: FR-001\n  - id: FR-001\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "duplicate requirement id"):
+                load_registered_requirement_ids(path)
+
+    def test_json_schemas_are_readable(self) -> None:
+        for relative in (
+            "docs/product/requirements.schema.json",
+            "docs/baselines/baseline.schema.json",
+            "docs/adr/adr.schema.json",
+        ):
+            with self.subTest(path=relative):
+                self.assertIsInstance(
+                    json.loads((ROOT / relative).read_text(encoding="utf-8")),
+                    dict,
+                )
+
+    def test_requirement_schema_contract(self) -> None:
+        schema = json.loads(
+            (ROOT / "docs/product/requirements.schema.json").read_text()
+        )
+        self.assertFalse(schema["additionalProperties"])
+        self.assertEqual(
+            set(schema["required"]), {"schema_version", "requirements"}
+        )
+        item = schema["properties"]["requirements"]["items"]
+        self.assertFalse(item["additionalProperties"])
+        self.assertEqual(
+            set(item["required"]), {"id", "title", "status", "source"}
+        )
+        self.assertEqual(
+            item["properties"]["status"]["enum"],
+            ["Active", "Deprecated", "Superseded"],
+        )
+
+    def test_baseline_schema_contract(self) -> None:
+        schema = json.loads(
+            (ROOT / "docs/baselines/baseline.schema.json").read_text()
+        )
+        self.assertFalse(schema["additionalProperties"])
+        self.assertEqual(
+            set(schema["required"]),
+            {
+                "id",
+                "created_at",
+                "prd_commit",
+                "ux_commit",
+                "architecture_commit",
+                "accepted_adrs",
+                "requirements",
+            },
+        )
+        self.assertEqual(
+            schema["properties"]["id"]["pattern"],
+            r"^BL-v[0-9]+(?:\.[0-9]+)*$",
+        )
+        for key in ("prd_commit", "ux_commit", "architecture_commit"):
+            self.assertEqual(schema["properties"][key]["pattern"], r"^[0-9a-f]{40}$")
+
+    def test_adr_schema_contract(self) -> None:
+        schema = json.loads((ROOT / "docs/adr/adr.schema.json").read_text())
+        self.assertFalse(schema["additionalProperties"])
+        self.assertEqual(
+            set(schema["required"]),
+            {
+                "id",
+                "status",
+                "decision_issue",
+                "decided_by",
+                "decided_at",
+                "decision",
+                "consequences",
+                "baseline_impact",
+                "security_impact",
+            },
+        )
+        self.assertEqual(
+            schema["properties"]["status"]["enum"],
+            ["Proposed", "Accepted", "Deprecated", "Superseded"],
+        )
+
+    def test_no_concrete_baseline_is_created(self) -> None:
+        concrete = list((ROOT / "docs/baselines").glob("BL-*.yaml"))
+        self.assertEqual(concrete, [])
+
+    def test_dependency_policy_enforces_gateway_direction(self) -> None:
+        policy = (ROOT / "docs/architecture/dependency-rules.md").read_text()
+        self.assertIn(
+            "App → Application → Policy Gateway → Collectors/Scanners → Evidence → Rule/Risk → Storage/Reporting",
+            policy,
+        )
+        self.assertIn(
+            "Collectors and scanners MUST NOT bypass Policy Gateway", policy
+        )
+
+    def test_security_policy_lists_every_prohibited_capability_group(self) -> None:
+        policy = (ROOT / "docs/architecture/security-boundaries.md").read_text()
+        for phrase in PROHIBITED_CAPABILITY_GROUPS:
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, policy)
+
+    def test_repository_contract_passes(self) -> None:
+        result = validate_repository(ROOT)
+        self.assertTrue(result.ok, result.to_dict())
+
+    def test_json_cli_reports_success(self) -> None:
+        completed = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "scripts/governance/validate_repository.py"),
+                "--root",
+                str(ROOT),
+                "--format",
+                "json",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertTrue(json.loads(completed.stdout)["ok"])
+
+    def test_text_cli_reports_contract_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts/governance/validate_repository.py"),
+                    "--root",
+                    directory,
+                    "--format",
+                    "text",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("missing_path", completed.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
