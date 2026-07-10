@@ -1,8 +1,8 @@
 # WiFiGuard GitHub × Codex 治理系统引导设计
 
-**状态：** 已获产品所有者批准  
-**日期：** 2026-07-10  
-**目标仓库：** `wishsoul/WiFiGuard-for-Mac`  
+**状态：** 已获产品所有者批准
+**日期：** 2026-07-10
+**目标仓库：** `wishsoul/WiFiGuard-for-Mac`
 **实施范围：** EPIC-00 的首次治理引导（附件 Prompt 0）
 
 ## 1. 背景与现状
@@ -244,4 +244,3 @@ PRD、UX、Architecture、Requirement Registry 或 Baseline 变化时，脚本�
 - 使用方案 A：GitHub 最小 `main` + Bootstrap Issue + 治理分支 + Draft PR。
 - 远端仓库公开。
 - 采用本设计的内容边界、自动化失败策略、验证方式和停止边界。
-
