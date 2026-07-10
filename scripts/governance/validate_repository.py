@@ -14,6 +14,11 @@ else:
 
 
 REQUIRED_PATHS = (
+    "README.md",
+    "Makefile",
+    "docs/test-plans/governance-bootstrap.md",
+    "docs/github-setup.md",
+    "Tests/Governance/test_security_boundaries.py",
     "docs/product/PRD.md",
     "docs/product/requirements.yaml",
     "docs/product/requirements.schema.json",
@@ -35,18 +40,26 @@ LEGACY_PATHS = (
     "# WiFiGuard for Mac 技术方案.md",
 )
 
-SECURITY_BOUNDARY_PHRASES = (
-    "public IP",
-    "public WiFi",
-    "password",
-    "WPS",
-    "deauthentication",
-    "ARP spoofing",
-    "DNS spoofing",
-    "exploit",
-    "arbitrary Nmap",
-    "arbitrary shell",
-    "data upload",
+SECURITY_POLICY_PATHS = (
+    "AGENTS.md",
+    "docs/architecture/security-boundaries.md",
+)
+
+SECURITY_BOUNDARY_PATTERNS = (
+    ("public IP scanning", r"public[- ]IP scanning"),
+    ("public-WiFi client scanning", r"scanning of other clients on public WiFi"),
+    ("password guessing", r"password guessing"),
+    ("WPS attempts", r"WPS attempts"),
+    ("deauthentication", r"deauthentication"),
+    ("ARP spoofing", r"ARP spoofing"),
+    ("DNS spoofing", r"DNS spoofing"),
+    ("exploit execution", r"exploit execution"),
+    ("arbitrary Nmap", r"arbitrary Nmap arguments"),
+    (
+        "arbitrary shell",
+        r"arbitrary shell(?:/rule code| or rule-code) execution",
+    ),
+    ("data upload", r"data upload"),
 )
 
 REQUIREMENT_REGISTRY_KEYS = frozenset(("schema_version", "requirements"))
@@ -1066,6 +1079,21 @@ def validate_template_contracts(root: Path) -> ValidationResult:
     return result
 
 
+def validate_security_boundaries(root: Path) -> ValidationResult:
+    result = ValidationResult()
+    for relative in SECURITY_POLICY_PATHS:
+        path = root / relative
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError as error:
+            result.error("missing_security_boundary", relative, str(error))
+            continue
+        for phrase, pattern in SECURITY_BOUNDARY_PATTERNS:
+            if re.search(pattern, text, flags=re.IGNORECASE) is None:
+                result.error("missing_security_boundary", relative, phrase)
+    return result
+
+
 def validate_repository(root: Path) -> ValidationResult:
     result = ValidationResult()
 
@@ -1076,6 +1104,10 @@ def validate_repository(root: Path) -> ValidationResult:
     workflow_result = validate_workflow_contracts(root)
     result.errors.extend(workflow_result.errors)
     result.warnings.extend(workflow_result.warnings)
+
+    security_result = validate_security_boundaries(root)
+    result.errors.extend(security_result.errors)
+    result.warnings.extend(security_result.warnings)
 
     for relative in REQUIRED_PATHS:
         if not (root / relative).is_file():
@@ -1153,18 +1185,6 @@ def validate_repository(root: Path) -> ValidationResult:
             str(path.relative_to(root)),
             "Bootstrap PR cannot create a concrete Baseline",
         )
-
-    security_path = root / "docs/architecture/security-boundaries.md"
-    security_text = (
-        security_path.read_text(encoding="utf-8") if security_path.is_file() else ""
-    )
-    for phrase in SECURITY_BOUNDARY_PHRASES:
-        if phrase.casefold() not in security_text.casefold():
-            result.error(
-                "missing_security_boundary",
-                "docs/architecture/security-boundaries.md",
-                phrase,
-            )
 
     ruby = shutil.which("ruby")
     if ruby is None:
