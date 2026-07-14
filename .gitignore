@@ -12,5 +12,8 @@ Derived/
 DerivedData/
 .build/
 build/
+# Python verification artifacts
+__pycache__/
+*.pyc
 # macOS
 .DS_Store
