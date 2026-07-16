@@ -1,0 +1,19 @@
+.worktrees/
+
+# Tuist/Xcode generated files
+*.xcodeproj
+*.xcworkspace
+# Xcode user state
+xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+# Build outputs
+Derived/
+DerivedData/
+.build/
+build/
+# Python verification artifacts
+__pycache__/
+*.pyc
+# macOS
+.DS_Store
